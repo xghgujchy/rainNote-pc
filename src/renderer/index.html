@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app: file: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' app:; style-src 'self' 'unsafe-inline' app:; img-src 'self' data: blob: file: app: https: http:; font-src 'self' data: app:; media-src 'self' file: data: blob: app:; connect-src 'self' app: data: blob: file:;">
+<title>rainNote</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <!-- 标题栏 -->
+  <header class="titlebar">
+    <div class="brand">
+      <div class="brand-logo">雨</div>
+      <div class="brand-text">
+        <strong>rainNote</strong>
+        <span id="doc-title" class="doc-title">未打开文件</span>
+      </div>
+    </div>
+    <div class="titlebar-actions">
+      <button class="tb-btn" id="btn-new" title="新建 Markdown 笔记 (Ctrl+N)"><span class="ico">＋</span>新建</button>
+      <button class="tb-btn" id="btn-open" title="打开文件 (Ctrl+O)"><span class="ico">📂</span>打开</button>
+      <button class="tb-btn" id="btn-folder" title="打开文件夹 (Ctrl+Shift+O)"><span class="ico">🗂</span>文件夹</button>
+      <span class="tb-sep"></span>
+      <button class="tb-btn" id="btn-save" title="保存 (Ctrl+S)"><span class="ico">💾</span>保存</button>
+      <button class="tb-btn primary" id="btn-export" title="导出为 Markdown / Word / PDF 等"><span class="ico">⇩</span>导出</button>
+      <span class="tb-sep"></span>
+      <button class="tb-btn icon-only" id="btn-sidebar" title="切换侧边栏 (Ctrl+B)">◧</button>
+      <button class="tb-btn icon-only" id="btn-mode" title="切换 编辑/分栏/预览 (Ctrl+E)">◫</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- 侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="side-tabs">
+        <button class="side-tab active" data-tab="notes">笔记库</button>
+        <button class="side-tab" data-tab="files">文件夹</button>
+        <button class="side-tab" data-tab="recent">最近</button>
+      </div>
+      <div class="side-search"><input id="side-search" type="search" placeholder="搜索笔记 / 文件名…" autocomplete="off"></div>
+      <div class="side-body">
+        <div class="side-pane active" id="pane-notes">
+          <div class="side-actions">
+            <button id="btn-new-md" class="mini-btn">＋ Markdown 笔记</button>
+            <button id="btn-new-blank" class="mini-btn ghost">＋ 空白便签</button>
+          </div>
+          <div id="notes-list" class="notes-list"></div>
+        </div>
+        <div class="side-pane" id="pane-files">
+          <div class="folder-head" id="folder-head"><span>未打开文件夹</span></div>
+          <div id="folder-list" class="folder-list"></div>
+        </div>
+        <div class="side-pane" id="pane-recent">
+          <div id="recent-list" class="folder-list"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主区域 -->
+    <main class="main-area" id="main-area">
+      <!-- 欢迎页 -->
+      <section class="view welcome-view" id="view-welcome">
+        <div class="welcome">
+          <div class="welcome-badge">rainNote · 轻量笔记与文档阅读</div>
+          <h1>把想法写下来，把文件收进来</h1>
+          <p class="welcome-sub">一个应用同时搞定 <strong>笔记</strong> 与 <strong>阅读</strong>：Markdown 编辑、Word / PDF / 表格 / 演示 / EPUB 直接打开，导出 MD、DOCX、PDF、HTML、TXT。</p>
+          <div class="welcome-actions">
+            <button class="big-btn primary" id="w-new-md"><span>✍️</span><div><strong>新建 Markdown 笔记</strong><small>边写边看，支持公式、表格、代码</small></div></button>
+            <button class="big-btn" id="w-open"><span>📂</span><div><strong>打开本地文件</strong><small>docx / pdf / xlsx / pptx / epub / md …</small></div></button>
+            <button class="big-btn" id="w-folder"><span>🗂</span><div><strong>打开文件夹</strong><small>浏览并打开文件夹里的所有文件</small></div></button>
+          </div>
+          <div class="welcome-formats">
+            <div class="fmt-group"><b>编辑 / 笔记</b><span class="chip md">MD</span><span class="chip txt">TXT</span><span class="chip html">HTML</span><span class="chip code">CODE</span><span class="chip json">JSON</span></div>
+            <div class="fmt-group"><b>文档 / 阅读</b><span class="chip docx">DOCX</span><span class="chip doc">DOC</span><span class="chip pdf">PDF</span><span class="chip rtf">RTF</span><span class="chip epub">EPUB</span></div>
+            <div class="fmt-group"><b>表格 / 演示</b><span class="chip xlsx">XLSX</span><span class="chip xls">XLS</span><span class="chip csv">CSV</span><span class="chip pptx">PPTX</span><span class="chip ppt">PPT</span></div>
+            <div class="fmt-group"><b>媒体 / 其他</b><span class="chip image">图片</span><span class="chip audio">音频</span><span class="chip video">视频</span><span class="chip svg">SVG</span></div>
+          </div>
+          <div class="welcome-recent" id="welcome-recent"></div>
+        </div>
+      </section>
+
+      <!-- Markdown 笔记编辑视图 -->
+      <section class="view editor-view" id="view-editor" hidden>
+        <div class="editor-toolbar">
+          <div class="toolbar-group">
+            <button class="tbtn" data-md="bold" title="加粗 (Ctrl+B)"><b>B</b></button>
+            <button class="tbtn" data-md="italic" title="斜体 (Ctrl+I)"><i>I</i></button>
+            <button class="tbtn" data-md="strike" title="删除线"><s>S</s></button>
+            <button class="tbtn" data-md="code" title="行内代码">&lt;/&gt;</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-md="h1" title="一级标题">H1</button>
+            <button class="tbtn" data-md="h2" title="二级标题">H2</button>
+            <button class="tbtn" data-md="h3" title="三级标题">H3</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-md="ul" title="无序列表">• 列表</button>
+            <button class="tbtn" data-md="ol" title="有序列表">1. 列表</button>
+            <button class="tbtn" data-md="task" title="任务清单">☑ 待办</button>
+            <button class="tbtn" data-md="quote" title="引用">❝</button>
+            <button class="tbtn" data-md="codeblock" title="代码块">{ }</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-md="table" title="插入表格">▦ 表格</button>
+            <button class="tbtn" data-md="link" title="插入链接">🔗</button>
+            <button class="tbtn" data-md="image" title="插入图片">🖼</button>
+            <button class="tbtn" data-md="math" title="插入数学公式">∑</button>
+            <button class="tbtn" data-md="hr" title="分割线">—</button>
+          </div>
+          <div class="toolbar-right">
+            <button class="tbtn guide-btn" id="btn-md-guide" title="Markdown 语法提示（Ctrl+Shift+H）">？语法提示</button>
+            <span class="save-state" id="save-state">已保存</span>
+            <div class="seg" id="view-mode-seg">
+              <button data-vm="edit" title="仅编辑">编辑</button>
+              <button data-vm="split" class="active" title="分栏">分栏</button>
+              <button data-vm="preview" title="仅预览">预览</button>
+            </div>
+          </div>
+        </div>
+        <div class="editor-body mode-split" id="editor-body">
+          <div class="editor-pane">
+            <textarea id="md-input" spellcheck="false" placeholder="在这里用 Markdown 记录你的想法…"></textarea>
+          </div>
+          <div class="preview-pane" id="md-preview"><div class="md-content" id="md-render"></div></div>
+        </div>
+        <div class="editor-status">
+          <span id="stat-words">0 字</span><span id="stat-chars">0 字符</span><span id="stat-lines">0 行</span>
+          <span class="stat-right" id="stat-path"></span>
+        </div>
+      </section>
+
+      <!-- 通用文件查看视图 -->
+      <section class="view viewer-view" id="view-viewer" hidden>
+        <div class="viewer-toolbar" id="viewer-toolbar"></div>
+        <div class="viewer-body" id="viewer-body"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 导出弹窗 -->
+  <div class="modal-mask" id="export-modal" hidden>
+    <div class="modal">
+      <div class="modal-head"><h3>导出笔记</h3><button class="modal-close" data-close="export-modal">✕</button></div>
+      <div class="modal-body">
+        <div class="export-name"><label>文件名</label><input id="export-filename" type="text"></div>
+        <div class="export-grid" id="export-grid"></div>
+        <div class="export-tip" id="export-tip">选择一种格式后点击「导出」，会弹出保存位置对话框。</div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close="export-modal">取消</button>
+        <button class="btn primary" id="btn-do-export">导出</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 插入表格：选择行数列数 -->
+  <div class="modal-mask" id="table-modal" hidden>
+    <div class="modal small table-modal">
+      <div class="modal-head"><h3>插入表格</h3><button class="modal-close" data-close="table-modal">✕</button></div>
+      <div class="modal-body">
+        <div class="tp-form">
+          <div class="tp-field">
+            <label>行数（不含表头）</label>
+            <div class="tp-stepper">
+              <button class="tp-step" data-step="rows-" title="减少一行">−</button>
+              <input id="tp-rows" type="number" min="1" max="30" value="3">
+              <button class="tp-step" data-step="rows+" title="增加一行">＋</button>
+            </div>
+          </div>
+          <div class="tp-field">
+            <label>列数</label>
+            <div class="tp-stepper">
+              <button class="tp-step" data-step="cols-" title="减少一列">−</button>
+              <input id="tp-cols" type="number" min="1" max="12" value="3">
+              <button class="tp-step" data-step="cols+" title="增加一列">＋</button>
+            </div>
+          </div>
+        </div>
+        <div class="tp-grid" id="tp-grid"></div>
+        <div class="tp-tip" id="tp-tip"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close="table-modal">取消</button>
+        <button class="btn primary" id="btn-insert-table">插入表格</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Markdown 语法提示页 -->
+  <div class="modal-mask" id="mdguide-modal" hidden>
+    <div class="modal guide-modal">
+      <div class="modal-head">
+        <h3>Markdown 语法提示</h3>
+        <button class="modal-close" data-close="mdguide-modal">✕</button>
+      </div>
+      <div class="modal-body guide-body">
+        <p class="guide-intro">Markdown 是一种用符号标记格式的写法，左边点一项查看说明和效果，点「插入示例」就能把示例写进当前笔记。忘记语法时可以随时打开这里（工具栏「？语法提示」或 Ctrl+Shift+H）。</p>
+        <div class="guide-layout">
+          <div class="mg-list" id="mdguide-list"></div>
+          <div class="mg-detail">
+            <div class="mg-detail-title">效果预览</div>
+            <div class="mg-render md-content" id="mdguide-render"></div>
+            <div class="mg-detail-title">对应的 Markdown 写法</div>
+            <pre class="mg-src" id="mdguide-src"></pre>
+            <div class="mg-detail-actions">
+              <button class="btn primary" id="mdguide-insert">插入示例到笔记</button>
+              <button class="btn ghost" id="mdguide-copy">复制写法</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="guide-tip">点击左侧任意一项可查看对应效果</span>
+        <button class="btn ghost" data-close="mdguide-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 关于弹窗 -->
+  <div class="modal-mask" id="about-modal" hidden>
+    <div class="modal small">
+      <div class="modal-head"><h3>关于 rainNote</h3><button class="modal-close" data-close="about-modal">✕</button></div>
+      <div class="modal-body about-body">
+        <div class="about-logo">雨</div>
+        <h2>rainNote <small>Desktop</small></h2>
+        <p>版本 <span id="about-version">1.0.0</span> · 桌面端</p>
+        <p class="about-desc">本地优先的笔记与文档阅读器。支持 Markdown 笔记编辑与实时预览、公式渲染、代码高亮；支持打开 Word / PDF / Excel / PowerPoint / EPUB / 图片 / 音视频等常见格式，并可导出 MD / DOCX / PDF / HTML / TXT。</p>
+        <p class="about-kbd">快捷键：Ctrl+N 新建 · Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+B 侧边栏 · Ctrl+E 切换视图</p>
+      </div>
+    </div>
+  </div>
+
+  <input type="file" id="hidden-file-input" hidden>
+  <div class="toast-wrap" id="toast-wrap"></div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

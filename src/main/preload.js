@@ -1,0 +1,45 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
+const on = (ch, cb) => { const h = (_e, payload) => cb(payload); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); };
+
+contextBridge.exposeInMainWorld('moji', {
+  appInfo: () => invoke('app:info'),
+  store: {
+    all: () => invoke('store:all'),
+    addNote: (n) => invoke('store:add-note', n),
+    updateNote: (id, patch) => invoke('store:update-note', id, patch),
+    deleteNote: (id) => invoke('store:delete-note', id),
+    setNotebooks: (list) => invoke('store:set-notebooks', list),
+    setSettings: (s) => invoke('store:set-settings', s),
+    recent: () => invoke('store:recent'),
+  },
+  md: {
+    render: (c) => invoke('md:render', c),
+    renderDoc: (c, t) => invoke('md:render-doc', c, t),
+  },
+  file: {
+    openDialog: (opts) => invoke('file:open-dialog', opts || {}),
+    openFolderDialog: () => invoke('file:open-folder-dialog'),
+    listDir: (dir) => invoke('file:list-dir', dir),
+    read: (p) => invoke('file:read', p),
+    write: (p, t) => invoke('file:write', p, t),
+    saveAs: (opts) => invoke('file:save-as', opts),
+    exportNote: (opts) => invoke('file:export', opts),
+    exportPreview: (opts) => invoke('file:export-preview', opts),
+    openExternal: (p) => invoke('file:open-external', p),
+    showInFolder: (p) => invoke('file:show-in-folder', p),
+    trash: (p) => invoke('file:trash', p),
+    create: (opts) => invoke('file:create', opts),
+  },
+  note: { toPdf: (n) => invoke('note:to-pdf', n) },
+  clipboard: { read: () => invoke('clipboard:read'), write: (t) => invoke('clipboard:write', t) },
+  dialog: { pickFolder: () => invoke('dialog:pick-folder'), message: (o) => invoke('dialog:message', o) },
+  openPath: (p) => invoke('app:open-path', p),
+  onMenu: (cb) => {
+    const offs = ['new-note', 'open-file', 'open-folder', 'save', 'save-as', 'find', 'toggle-sidebar', 'toggle-split', 'md-guide', 'about']
+      .map(name => { const ch = 'menu:' + name; const h = (_e, p) => cb(name, p); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); });
+    return () => offs.forEach(f => f());
+  },
+});

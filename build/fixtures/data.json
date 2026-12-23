@@ -1,0 +1,5 @@
+{
+  "name": "moji-notes",
+  "version": "1.0.0",
+  "features": ["markdown", "pdf", "docx"]
+}

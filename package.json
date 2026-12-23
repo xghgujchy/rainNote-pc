@@ -1,0 +1,28 @@
+{
+  "name": "rain-note-pc",
+  "productName": "rainNote",
+  "version": "1.0.0",
+  "description": "rainNote · 桌面端 — Markdown / 富文本 / PDF / Word / 表格 / 演示 / 电子书 笔记与阅读",
+  "main": "src/main/main.js",
+  "author": "rainNote",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node build/pack.js"
+  },
+  "dependencies": {
+    "docx-preview": "^0.3.2",
+    "dompurify": "^3.1.6",
+    "highlight.js": "^11.10.0",
+    "jszip": "^3.10.1",
+    "markdown-it": "^14.1.0",
+    "markdown-it-mathjax3": "4.3.2",
+    "mammoth": "^1.8.0",
+    "papaparse": "^5.4.1",
+    "pdfjs-dist": "3.11.174",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "electron": "^37.2.0"
+  }
+}
