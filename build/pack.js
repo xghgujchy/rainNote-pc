@@ -163,3 +163,17 @@ let total = 0;
 log('打包完成: ' + OUT);
 log(`总大小约 ${(total / 1048576).toFixed(1)} MB`);
 log('可执行文件: ' + path.join(OUT, 'rainNote.exe'));
+
+/* ---------- 6. 生成在线更新包（只含 resources/app，体积小、下载快） ---------- */
+const UPDATE_ZIP = path.join(DIST, `rainNote-app-v${pkg.version}.zip`);
+log('生成更新包 ' + path.basename(UPDATE_ZIP));
+rmrf(UPDATE_ZIP);
+const tarExe = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+try {
+  // Windows 10+ 自带 bsdtar，支持 -a 按扩展名自动选择 zip 格式
+  execFileSync(tarExe, ['-a', '-cf', UPDATE_ZIP, '-C', APP_DIR, '.'], { stdio: 'pipe' });
+  const zsz = fs.statSync(UPDATE_ZIP).size;
+  log(`更新包约 ${(zsz / 1048576).toFixed(1)} MB: ${UPDATE_ZIP}`);
+} catch (err) {
+  log('更新包生成失败（可手动压缩 resources/app 为 ' + path.basename(UPDATE_ZIP) + '）: ' + (err.message || err));
+}

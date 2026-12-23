@@ -57,7 +57,7 @@ export function copyToClipboard(text) {
 export function fmtBytes(n) {
   if (n < 1024) return n + ' B';
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
-  if (n < 1073741824) return (n / 1073741824 * 1048576).toFixed(2) + ' MB';
+  if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB';
   return (n / 1073741824).toFixed(2) + ' GB';
 }
 
@@ -75,6 +75,6 @@ export function dirName(p) {
   return i < 0 ? '' : s.slice(0, i);
 }
 export function joinPath(dir, name) {
-  const sep = (window.moji && window.moji._sep) || '/';
+  const sep = window.__rainSep || (window.moji && window.moji._sep) || '/';
   return String(dir || '').replace(/[\\/]+$/, '') + sep + name;
 }

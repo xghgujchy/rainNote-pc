@@ -9,6 +9,7 @@ const { describeFile, fmtSize } = require('./core/parsers');
 const { exportNote, safeName, makeHtmlFile, makeDocxBuffer } = require('./core/exporters');
 const { kindOf, labelOf, isEditable, DIALOG_FILTERS, EXPORT_TARGETS, KIND_META } = require('./core/filetypes');
 const { markdownToPreviewHtml, markdownToHtml } = require('./core/md2html');
+const updater = require('./updater');
 
 const isDev = !app.isPackaged;
 let mainWindow = null;
@@ -115,6 +116,7 @@ function buildMenu() {
       submenu: [
         { label: 'Markdown 语法提示', accelerator: 'CmdOrCtrl+Shift+H', click: () => send('menu:md-guide') },
         { type: 'separator' },
+        { label: '检查更新…', click: () => send('menu:check-update') },
         { label: '关于 rainNote', click: () => send('menu:about') },
         { label: '打开数据目录', click: () => shell.openPath(app.getPath('userData')) },
       ],
@@ -195,6 +197,42 @@ function registerIpc() {
     sep: path.sep,
     isDev,
   }));
+
+  // 软件更新
+  ipcMain.handle('update:check', async () => updater.checkUpdate(app.getVersion()));
+  ipcMain.handle('update:download', async (e, { asset, version }) => {
+    try {
+      const staged = await updater.downloadAndStage({ asset, version }, mainWindow);
+      return { ok: true, stageDir: staged.stageDir, version: staged.version };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+  ipcMain.handle('update:install', async (e, { stageDir }) => {
+    try {
+      if (!stageDir || !fs.existsSync(stageDir)) return { ok: false, error: '没有找到已下载的更新' };
+      // 校验 stageDir 在临时目录内，避免任意路径写入
+      const tmpRoot = path.resolve(os.tmpdir());
+      if (!path.resolve(stageDir).startsWith(tmpRoot)) return { ok: false, error: '无效的更新目录' };
+      const stagedApp = updater._internals.findAppRoot(stageDir);
+      if (!stagedApp) return { ok: false, error: '更新包内容不完整' };
+      const appDir = path.join(process.resourcesPath, 'app');
+      const r = updater.applyAndRestart(stagedApp, { appDir, exePath: process.execPath, installRoot: path.dirname(process.execPath) });
+      return { ok: true, ...r };
+    } catch (err) {
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+  ipcMain.handle('update:open-release', (e, url) => {
+    const target = (url && /^https?:/i.test(url)) ? url : `https://github.com/${updater.repoConfig().owner}/${updater.repoConfig().repo}/releases`;
+    shell.openExternal(target);
+    return true;
+  });
+  ipcMain.handle('update:restart', () => {
+    app.relaunch();
+    app.exit(0);
+    return true;
+  });
 
   ipcMain.handle('store:all', () => ({
     notes: store.get('notes'),

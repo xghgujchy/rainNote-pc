@@ -32,6 +32,7 @@ app.whenReady().then(async () => {
     return net.fetch(pathToFileURL(full).toString());
   });
   ipcMain.handle('app:info', () => ({ version: '1.0.0', sep: path.sep, platform: process.platform }));
+  ipcMain.handle('update:check', () => ({ ok: true, current: '1.0.0', latest: '1.0.0', hasUpdate: false, message: '已经是最新版本' }));
   ipcMain.handle('store:all', () => ({ notes: store.data.notes || [], notebooks: store.data.notebooks || [], settings: store.getSettings() }));
   ipcMain.handle('store:set-settings', (e, s) => { store.setSettings(s); return true; });
 ipcMain.handle('store:add-note', (e, n) => { store.addNote(n); return n; });

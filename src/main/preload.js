@@ -37,8 +37,16 @@ contextBridge.exposeInMainWorld('moji', {
   clipboard: { read: () => invoke('clipboard:read'), write: (t) => invoke('clipboard:write', t) },
   dialog: { pickFolder: () => invoke('dialog:pick-folder'), message: (o) => invoke('dialog:message', o) },
   openPath: (p) => invoke('app:open-path', p),
+  update: {
+    check: () => invoke('update:check').catch(() => null),
+    download: (opts) => invoke('update:download', opts).catch((e) => ({ ok: false, error: e.message || String(e) })),
+    install: (opts) => invoke('update:install', opts).catch((e) => ({ ok: false, error: e.message || String(e) })),
+    openRelease: (url) => invoke('update:open-release', url).catch(() => false),
+    restart: () => invoke('update:restart').catch(() => false),
+    onProgress: (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on('update:progress', h); return () => ipcRenderer.removeListener('update:progress', h); },
+  },
   onMenu: (cb) => {
-    const offs = ['new-note', 'open-file', 'open-folder', 'save', 'save-as', 'find', 'toggle-sidebar', 'toggle-split', 'md-guide', 'about']
+    const offs = ['new-note', 'open-file', 'open-folder', 'save', 'save-as', 'find', 'toggle-sidebar', 'toggle-split', 'md-guide', 'check-update', 'about']
       .map(name => { const ch = 'menu:' + name; const h = (_e, p) => cb(name, p); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); });
     return () => offs.forEach(f => f());
   },

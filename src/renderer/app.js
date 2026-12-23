@@ -7,6 +7,7 @@ import { initEditor, openNoteInEditor, newNote, openTextFileInEditor, persistNot
 import { renderDocx, renderSheet, renderPptx, renderEpub, renderText, renderImage, renderMedia, renderUnsupported } from './view-office.js';
 import { renderPdf } from './view-pdf.js';
 import { openMdGuide } from './md-guide.js';
+import { openSettings, doCheckUpdate } from './settings.js';
 
 /* 测试钩子：便于自动化验证（不影响正常使用） */
 if (location.protocol === 'app:' && location.search.includes('test=1')) {
@@ -17,7 +18,8 @@ if (location.protocol === 'app:' && location.search.includes('test=1')) {
 (async function boot() {
   try {
     const info = await api.appInfo();
-    window.moji._sep = info.sep || '/';
+    // contextBridge 暴露的 moji 对象被冻结，不能直接挂字段，因此把分隔符存到 window
+    window.__rainSep = info.sep || '/';
     state.appInfo = info;
     $('#about-version').textContent = info.version;
   } catch (e) { /* ignore */ }
@@ -39,6 +41,10 @@ if (location.protocol === 'app:' && location.search.includes('test=1')) {
   // 支持命令行参数：直接打开文件
   const launch = new URLSearchParams(location.search).get('file');
   if (launch) openPath(launch);
+  // 启动后自动检查更新（可在「设置」里关闭）；延迟执行，避免拖慢启动
+  if (state.settings.autoCheckUpdate !== false) {
+    setTimeout(() => { doCheckUpdate(false).catch(() => {}); }, 2500);
+  }
 })();
 
 /* ================= 视图切换 ================= */
@@ -173,6 +179,10 @@ function bindGlobal() {
   const guideBtn = $('#btn-md-guide');
   if (guideBtn) guideBtn.onclick = () => openMdGuide(insertGuideSample);
 
+  // 设置与软件更新
+  const settingsBtn = $('#btn-settings');
+  if (settingsBtn) settingsBtn.onclick = () => openSettings();
+
   // 弹窗关闭
   $$('[data-close]').forEach(b => b.onclick = () => { $('#' + b.dataset.close).hidden = true; });
   $$('.modal-mask').forEach(m => m.addEventListener('mousedown', e => { if (e.target === m) m.hidden = true; }));
@@ -234,6 +244,7 @@ function bindMenu() {
     else if (name === 'toggle-sidebar') toggleSidebar();
     else if (name === 'toggle-split') toggleSplitMode();
     else if (name === 'md-guide') openMdGuide(insertGuideSample);
+    else if (name === 'check-update') { openSettings(); doCheckUpdate(true); }
     else if (name === 'about') $('#about-modal').hidden = false;
   });
 }

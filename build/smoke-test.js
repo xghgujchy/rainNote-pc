@@ -41,6 +41,7 @@ app.whenReady().then(async () => {
   const settings = {};
   const handlers = {
     'app:info': () => ({ version: '1.0.0-test', platform: process.platform, sep: path.sep }),
+    'update:check': () => ({ ok: true, current: '1.0.0-test', latest: '1.0.0-test', hasUpdate: false, message: '已经是最新版本' }),
     'store:all': () => ({ notes, notebooks: [], settings }),
     'store:add-note': (e, n) => { notes.unshift(n); return n; },
     'store:update-note': (e, id, patch) => { const i = notes.findIndex(x => x.id === id); if (i < 0) return null; notes[i] = { ...notes[i], ...patch }; return notes[i]; },
