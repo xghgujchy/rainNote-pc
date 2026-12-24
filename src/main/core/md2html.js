@@ -95,11 +95,9 @@ mjx-container[display="true"] { margin: 1em 0 !important; text-align: center; }
 @media print { body { font-size: 12pt; } .doc { max-width: none; padding: 0; } pre { white-space: pre-wrap; word-break: break-all; } }
 `;
 
-/** 把 Markdown 转成文档级 HTML（含 <style>） */
-function markdownToHtml(markdown, opts = {}) {
-  const title = opts.title ? escapeHtml(opts.title) : '文档';
-  const body = md.render(markdown || '');
-  const inline = !!opts.inline;
+/** 把正文 HTML 套进文档外壳（inline=true 输出完整 HTML 文件，否则输出内联样式片段） */
+function documentHtml(body, title, inline) {
+  const t = title ? escapeHtml(title) : '文档';
   if (inline) {
     // 传入完整独立 HTML 文件（导出 .html）
     return `<!DOCTYPE html>
@@ -107,7 +105,7 @@ function markdownToHtml(markdown, opts = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
+<title>${t}</title>
 <style>${DOC_CSS}
 body { background: #f3f5f9; padding: 28px 16px; }
 .sheet { background: #fff; max-width: 920px; margin: 0 auto; padding: 44px 56px; border-radius: 14px; box-shadow: 0 8px 30px rgba(15,23,42,.08); }
@@ -116,12 +114,22 @@ body { background: #f3f5f9; padding: 28px 16px; }
 </head>
 <body>
 <article class="doc sheet">
-${body}
+${body || ''}
 </article>
 </body>
 </html>`;
   }
-  return `<style>${DOC_CSS}</style><article class="doc">${body}</article>`;
+  return `<style>${DOC_CSS}</style><article class="doc">${body || ''}</article>`;
+}
+
+/** 把 Markdown 转成文档级 HTML（含 <style>） */
+function markdownToHtml(markdown, opts = {}) {
+  return documentHtml(md.render(markdown || ''), opts.title, !!opts.inline);
+}
+
+/** 富文本（HTML 正文）转成文档级 HTML */
+function htmlToDocumentHtml(bodyHtml, opts = {}) {
+  return documentHtml(bodyHtml || '', opts.title, !!opts.inline);
 }
 
 function escapeHtml(s) {
@@ -133,4 +141,4 @@ function markdownToPreviewHtml(markdown) {
   return md.render(markdown || '');
 }
 
-module.exports = { md, markdownToHtml, markdownToPreviewHtml, escapeHtml, DOC_CSS };
+module.exports = { md, markdownToHtml, htmlToDocumentHtml, markdownToPreviewHtml, escapeHtml, DOC_CSS };

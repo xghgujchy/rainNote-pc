@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
-const { Store } = require('./core/store');
+const { Store, makeId } = require('./core/store');
+const { Assets } = require('./core/assets');
 const { describeFile, fmtSize } = require('./core/parsers');
 const { exportNote, safeName, makeHtmlFile, makeDocxBuffer } = require('./core/exporters');
 const { kindOf, labelOf, isEditable, DIALOG_FILTERS, EXPORT_TARGETS, KIND_META } = require('./core/filetypes');
@@ -14,13 +15,17 @@ const updater = require('./updater');
 const isDev = !app.isPackaged;
 let mainWindow = null;
 let store = null;
+let assets = null;
 let printWin = null;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true } },
+  { scheme: 'rain-asset', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true } },
 ]);
 
 const RENDERER_DIR = path.join(__dirname, '..', 'renderer');
+/** 本地资源目录（插入的图片等），与 library.json 同放在 userData 下 */
+const DOCS_DIR = path.join(app.getPath('userData'), 'docs');
 
 function createWindow() {
   const settings = store.getSettings();
@@ -246,6 +251,40 @@ function registerIpc() {
   ipcMain.handle('store:set-settings', (e, s) => { store.setSettings(s); return true; });
   ipcMain.handle('store:recent', () => store.getSettings().recent || []);
 
+  // 笔记本 / 分区 / 页面移动
+  ipcMain.handle('store:add-notebook', (e, name) => store.addNotebook(name));
+  ipcMain.handle('store:rename-notebook', (e, id, name) => store.renameNotebook(id, name));
+  ipcMain.handle('store:delete-notebook', (e, id) => store.deleteNotebook(id));
+  ipcMain.handle('store:add-section', (e, notebookId, name) => store.addSection(notebookId, name));
+  ipcMain.handle('store:rename-section', (e, notebookId, sectionId, name) => store.renameSection(notebookId, sectionId, name));
+  ipcMain.handle('store:delete-section', (e, notebookId, sectionId) => store.deleteSection(notebookId, sectionId));
+  ipcMain.handle('store:move-note', (e, noteId, notebookId, sectionId) => store.moveNote(noteId, notebookId, sectionId));
+
+  // 本地图片资源：插入图片 → 复制到 <userData>/docs/assets/images/
+  ipcMain.handle('assets:pick-images', async (e) => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '选择图片',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg'] }],
+    });
+    if (res.canceled) return [];
+    const out = [];
+    for (const p of res.filePaths) {
+      try { out.push(assets.importFile(p)); } catch (err) { out.push({ error: err.message, name: path.basename(p) }); }
+    }
+    return out;
+  });
+  ipcMain.handle('assets:import-file', (e, filePath) => {
+    try { return assets.importFile(filePath); } catch (err) { return { error: err.message }; }
+  });
+  ipcMain.handle('assets:save-data-url', (e, { dataUrl, name }) => {
+    try { return assets.saveDataUrl(dataUrl, name); } catch (err) { return { error: err.message }; }
+  });
+  ipcMain.handle('assets:gc', () => {
+    try { return assets.gc(store.get('notes').map(n => n.content || '')); } catch (err) { return 0; }
+  });
+  ipcMain.handle('assets:count', () => assets.count());
+
   // Markdown 渲染（主进程统一引擎，保证与导出效果一致）
   ipcMain.handle('md:render', (e, content) => ({ html: markdownToPreviewHtml(content || '') }));
   ipcMain.handle('md:render-doc', (e, content, title) => ({ html: markdownToHtml(content || '', { title: title || '', inline: false }) }));
@@ -318,18 +357,20 @@ function registerIpc() {
       filePath = res.filePath;
     }
     if (target === 'pdf') {
-      const html = makeHtmlFile(note.content || '', note.title || '未命名笔记');
+      const html = makeHtmlFile(note.content || '', note.title || '未命名笔记', { format: note.format || 'md', docsDir: DOCS_DIR });
       const buf = await printHtmlToPdf(html, filePath);
       return { ok: true, filePath, size: buf.length };
     }
-    const out = await exportNote({ target, note, filePath });
+    // 导出前补齐 docsDir，让正文里的 rain-asset:// 能还原成本地图片路径
+    const out = await exportNote({ target, note: { ...note, docsDir: DOCS_DIR }, filePath });
     return out;
   });
 
   // 导出预览（返回 HTML 供渲染层预览，不落盘）
   ipcMain.handle('file:export-preview', async (e, { target, note }) => {
-    if (target === 'pdf' || target === 'html') return { html: makeHtmlFile(note.content || '', note.title || '未命名笔记') };
-    if (target === 'docx') { const buf = await makeDocxBuffer(note.content || '', note.title || '未命名笔记'); return { base64: buf.toString('base64'), size: buf.length }; }
+    const n = { ...note, docsDir: DOCS_DIR };
+    if (target === 'pdf' || target === 'html') return { html: makeHtmlFile(n.content || '', n.title || '未命名笔记', { format: n.format || 'md', docsDir: DOCS_DIR }) };
+    if (target === 'docx') { const buf = await makeDocxBuffer(n.content || '', n.title || '未命名笔记', { format: n.format || 'md', docsDir: DOCS_DIR }); return { base64: buf.toString('base64'), size: buf.length }; }
     return null;
   });
 
@@ -357,7 +398,7 @@ function registerIpc() {
 
   // 导出 PDF（从笔记）
   ipcMain.handle('note:to-pdf', async (e, note) => {
-    const html = makeHtmlFile(note.content || '', note.title || '未命名笔记');
+    const html = makeHtmlFile(note.content || '', note.title || '未命名笔记', { format: note.format || 'md', docsDir: DOCS_DIR });
     const buf = await printHtmlToPdf(html, null);
     return { base64: buf.toString('base64'), size: buf.length };
   });
@@ -392,6 +433,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     store = new Store(app.getPath('userData'));
+    assets = new Assets(DOCS_DIR);
     // 自定义协议：app://local/... 指向渲染层目录
     protocol.handle('app', (request) => {
       const url = new URL(request.url);
@@ -400,6 +442,20 @@ if (!gotLock) {
       const full = path.normalize(path.join(RENDERER_DIR, rel));
       if (!full.startsWith(RENDERER_DIR)) return new Response('Forbidden', { status: 403 });
       if (!fs.existsSync(full)) return new Response('Not Found: ' + rel, { status: 404 });
+      return net.fetch(pathToFileURL(full).toString());
+    });
+    // 自定义协议：rain-asset://assets/images/xxx.png → 本地图片资源
+    protocol.handle('rain-asset', (request) => {
+      const url = new URL(request.url);
+      // rain-asset://assets/images/a%20b.png → pathname=/images/a b.png，hostname=assets
+      let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+      const h = url.hostname || '';
+      if (h && h !== 'assets') rel = h + '/' + rel;
+      else if (h === 'assets') rel = 'assets/' + rel;
+      const full = path.normalize(path.join(DOCS_DIR, rel));
+      const root = path.normalize(DOCS_DIR + path.sep);
+      if (!full.startsWith(root)) return new Response('Forbidden', { status: 403 });
+      if (!fs.existsSync(full)) return new Response('Not Found', { status: 404 });
       return net.fetch(pathToFileURL(full).toString());
     });
     registerIpc();

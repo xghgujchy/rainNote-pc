@@ -2,8 +2,8 @@
 import { state, api, emit, on, KIND_META, EXPORT_TARGETS } from './state.js';
 import { $, $$, toast, esc, fmtTime, uid, baseName } from './util.js';
 import { libs } from './libs.js';
-import { renderMarkdownTo, extractTitle, extractExcerpt, countWords } from './render.js';
-import { initEditor, openNoteInEditor, newNote, openTextFileInEditor, persistNote, setEditorMode, toggleSplitMode, saveNoteAs, getEditorNote, refreshPreview } from './editor.js';
+import { renderMarkdownTo, extractTitle, extractExcerpt, countWords, searchableText } from './render.js';
+import { initEditor, openNoteInEditor, newNote, openTextFileInEditor, persistNote, setEditorMode, toggleSplitMode, saveNoteAs, getEditorNote, refreshPreview, insertImageFile } from './editor.js';
 import { renderDocx, renderSheet, renderPptx, renderEpub, renderText, renderImage, renderMedia, renderUnsupported } from './view-office.js';
 import { renderPdf } from './view-pdf.js';
 import { openMdGuide } from './md-guide.js';
@@ -24,9 +24,16 @@ if (location.protocol === 'app:' && location.search.includes('test=1')) {
     $('#about-version').textContent = info.version;
   } catch (e) { /* ignore */ }
   const all = await api.store.all();
-  state.notes = all.notes || [];
-  state.notebooks = all.notebooks || [];
+  state.notes = (all.notes || []).map(n => ({ ...n, format: n.format === 'html' ? 'html' : 'md' }));
+  state.dragNoteId = null;
+  state.notebooks = normalizeNotebooks(all.notebooks || []);
   state.settings = all.settings || {};
+  // 恢复上次选中的笔记本 / 分区；缺失时默认选第一个
+  const lastNb = state.notebooks.find(x => x.id === state.settings.lastNotebookId);
+  state.currentNotebookId = (lastNb || state.notebooks[0] || {}).id || '';
+  const curNb = state.notebooks.find(x => x.id === state.currentNotebookId);
+  const lastSec = curNb && curNb.sections.find(s => s.id === state.settings.lastSectionId);
+  state.currentSectionId = (lastSec || (curNb && curNb.sections[0]) || {}).id || '';
   state.editorMode = state.settings.editorMode || 'split';
   state.recent = (state.settings.recent || []);
   initEditor();
@@ -174,6 +181,21 @@ function bindGlobal() {
   $('#side-search').oninput = (e) => { renderNotesList(e.target.value); renderFolderList(e.target.value); };
   $('#btn-new-md').onclick = () => newNote('md');
   $('#btn-new-blank').onclick = () => newNote('blank');
+  const btnRich = $('#btn-new-rich');
+  if (btnRich) btnRich.onclick = () => newNote('rich');
+  const btnAddNb = $('#btn-add-notebook');
+  if (btnAddNb) btnAddNb.onclick = () => promptInput({ title: '新建笔记本', label: '笔记本名称', value: '新笔记本', placeholder: '例如：工作、学习、生活' }).then(async (name) => {
+    if (!name) return;
+    const nb = await api.store.addNotebook(name);
+    if (nb) {
+      state.notebooks.push(nb);
+      state.currentNotebookId = nb.id;
+      state.currentSectionId = nb.sections[0].id;
+      persistLastSelection();
+      renderNotesList($('#side-search').value);
+      toast(`已创建笔记本「${nb.name}」`, 'ok');
+    }
+  });
 
   // Markdown 语法提示页
   const guideBtn = $('#btn-md-guide');
@@ -205,7 +227,7 @@ function bindGlobal() {
     else if (k === 'f' && state.view === 'editor') { e.preventDefault(); focusPreviewSearch(); }
     else if (k === 'h' && e.shiftKey) { e.preventDefault(); openMdGuide(insertGuideSample); }
   });
-  // 拖拽打开
+  // 拖拽打开（编辑器内的图片拖入由编辑器自己处理并阻止冒泡）
   const prevent = (e) => { e.preventDefault(); e.stopPropagation(); };
   window.addEventListener('dragover', prevent);
   window.addEventListener('drop', async (e) => {
@@ -213,12 +235,11 @@ function bindGlobal() {
     const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
     if (f && f.path) openPath(f.path);
   });
-  window.addEventListener('dragover', () => {});
 }
 
 function isInEditor() {
   const ae = document.activeElement;
-  return ae && (ae.id === 'md-input');
+  return ae && (ae.id === 'md-input' || ae.id === 'rich-input' || (ae && ae.closest && !!ae.closest('#rich-input')));
 }
 
 function toggleSidebar() {
@@ -335,32 +356,169 @@ function renderWelcomeRecent() {
   el.querySelectorAll('.recent-card').forEach(c => c.onclick = () => openPath(c.dataset.file));
 }
 
-/* ================= 笔记列表 ================= */
-function renderNotesList(filter) {
-  const el = $('#notes-list');
-  if (!el) return;
-  const q = (filter || '').trim().toLowerCase();
-  let notes = state.notes.slice();
-  if (q) notes = notes.filter(n => (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q));
-  if (!notes.length) {
-    el.innerHTML = `<div class="empty-tip">${q ? '没有找到匹配的笔记' : '还没有笔记<br>点击上方「＋ Markdown 笔记」开始'}</div>`;
+/* ================= 笔记本 / 分区 / 页面 三级树 ================= */
+function normalizeNotebooks(list) {
+  const out = (Array.isArray(list) ? list : []).filter(nb => nb && nb.id).map(nb => ({
+    id: nb.id,
+    name: nb.name || '未命名笔记本',
+    createdAt: nb.createdAt || Date.now(),
+    sections: (Array.isArray(nb.sections) ? nb.sections : []).filter(s => s && s.id).map(s => ({
+      id: s.id, name: s.name || '未命名分区', createdAt: s.createdAt || Date.now(),
+    })),
+  }));
+  if (!out.length) {
+    out.push({ id: 'nb_local_default', name: '我的笔记本', createdAt: Date.now(), sections: [{ id: 'sec_local_default', name: '默认分区', createdAt: Date.now() }] });
+  }
+  for (const nb of out) if (!nb.sections.length) nb.sections.push({ id: 'sec_' + nb.id + '_default', name: '默认分区', createdAt: Date.now() });
+  return out;
+}
+
+function currentNotebook() {
+  return state.notebooks.find(nb => nb.id === state.currentNotebookId) || state.notebooks[0] || null;
+}
+
+function persistLastSelection() {
+  api.store.setSettings({ lastNotebookId: state.currentNotebookId, lastSectionId: state.currentSectionId }).catch(() => {});
+}
+
+/** 通用输入弹窗：返回 Promise<string|null> */
+let promptResolve = null;
+function promptInput(opts = {}) {
+  const modal = $('#prompt-modal');
+  if (!modal) return Promise.resolve(null);
+  $('#prompt-title').textContent = opts.title || '输入名称';
+  $('#prompt-label').textContent = opts.label || '名称';
+  const inp = $('#prompt-input');
+  inp.value = opts.value || '';
+  inp.placeholder = opts.placeholder || '';
+  modal.hidden = false;
+  setTimeout(() => { inp.focus(); inp.select(); }, 40);
+  return new Promise((resolve) => {
+    const done = (v) => {
+      modal.hidden = true;
+      $('#btn-prompt-ok').onclick = null;
+      inp.onkeydown = null;
+      promptResolve = null;
+      resolve(v);
+    };
+    promptResolve = done;
+    $('#btn-prompt-ok').onclick = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } done(v); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const v = inp.value.trim(); if (v) done(v); } else if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    modal.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => done(null); });
+  });
+}
+
+/** 页面所在的分区 / 笔记本（兼容找不到归属的旧数据） */
+function locOf(note) {
+  for (const nb of state.notebooks) {
+    for (const sec of nb.sections) {
+      if (sec.id === note.sectionId && nb.id === note.notebookId) return { nb, sec };
+      if (sec.id === note.sectionId) return { nb, sec };
+    }
+  }
+  return { nb: currentNotebook(), sec: null };
+}
+
+function activeNoteId() {
+  return state.activeNote && state.view === 'editor' ? state.activeNote.id : '';
+}
+
+function noteCardHtml(n) {
+  const active = n.id === activeNoteId();
+  const fmt = n.format === 'html' ? 'html' : 'md';
+  const excerpt = extractExcerpt(n.content, 42, fmt) || '空白笔记';
+  return `<div class="note-card${active ? ' active' : ''}" data-note="${esc(n.id)}">
+      <div class="nc-title"><span class="nc-fmt ${fmt}">${fmt === 'html' ? '富文本' : 'MD'}</span>${esc(n.title || '未命名笔记')}</div>
+      <div class="nc-meta"><span>${fmtTime(n.updatedAt || n.createdAt)}</span>${n.filePath ? '<span>· 文件</span>' : ''}${n.source ? '<span>· 导入</span>' : ''}</div>
+      <div class="nc-excerpt">${esc(excerpt)}</div>
+      <button class="nc-del" title="删除页面" data-del="${esc(n.id)}">✕</button>
+      <button class="nc-move" title="移动到其它笔记本 / 分区（也可直接拖动页面）" data-move="${esc(n.id)}">⇄</button>
+    </div>`;
+}
+
+/** 搜索所有页面的标题 + 正文（覆盖三级结构），命中时展示所在位置 */
+function renderSearchResults(el, q) {
+  const kw = q.toLowerCase();
+  const hits = [];
+  for (const n of state.notes) {
+    const title = (n.title || '').toLowerCase();
+    const body = searchableText(n.content, n.format).toLowerCase();
+    const inTitle = title.includes(kw);
+    const inBody = body.includes(kw);
+    if (!inTitle && !inBody) continue;
+    let snippet = '';
+    if (inBody) {
+      const idx = body.indexOf(kw);
+      const from = Math.max(0, idx - 16);
+      const raw = searchableText(n.content, n.format);
+      snippet = (from > 0 ? '…' : '') + raw.slice(from, from + 52).replace(/\s+/g, ' ') + (from + 52 < raw.length ? '…' : '');
+    }
+    const { nb, sec } = locOf(n);
+    hits.push({ n, inTitle, inBody, snippet, nbName: nb ? nb.name : '', secName: sec ? sec.name : '' });
+  }
+  hits.sort((a, b) => (b.n.updatedAt || 0) - (a.n.updatedAt || 0));
+  if (!hits.length) {
+    el.innerHTML = `<div class="empty-tip">没有找到匹配「${esc(q)}」的页面<br>搜索会同时匹配标题和正文（含图片说明）</div>`;
     return;
   }
-  el.innerHTML = notes.map(n => {
-    const active = state.activeNote && state.activeNote.id === n.id && state.view === 'editor';
-    return `<div class="note-card${active ? ' active' : ''}" data-note="${esc(n.id)}">
-      <div class="nc-title">${esc(n.title || '未命名笔记')}</div>
-      <div class="nc-meta"><span>${fmtTime(n.updatedAt || n.createdAt)}</span>${n.filePath ? '<span>· 文件</span>' : ''}${n.source ? '<span>· 导入</span>' : ''}</div>
-      <div class="nc-excerpt">${esc(extractExcerpt(n.content, 42) || '空白笔记')}</div>
-      <button class="nc-del" title="删除笔记" data-del="${esc(n.id)}">✕</button>
+  el.innerHTML = `<div class="side-result-count">共找到 ${hits.length} 个页面</div>` + hits.map(h => {
+    const active = h.n.id === activeNoteId();
+    const fmt = h.n.format === 'html' ? 'html' : 'md';
+    const where = [h.nbName, h.secName].filter(Boolean).join(' / ');
+    const excerpt = h.snippet || extractExcerpt(h.n.content, 42, fmt) || '空白笔记';
+    return `<div class="note-card${active ? ' active' : ''}" data-note="${esc(h.n.id)}">
+      <div class="nc-title"><span class="nc-fmt ${fmt}">${fmt === 'html' ? '富文本' : 'MD'}</span>${esc(h.n.title || '未命名笔记')}</div>
+      <div class="nc-meta"><span>${esc(where)}</span></div>
+      <div class="nc-excerpt">${esc(excerpt)}</div>
+      <button class="nc-del" title="删除页面" data-del="${esc(h.n.id)}">✕</button>
     </div>`;
   }).join('');
+  bindNoteCardEvents(el);
+}
+
+function bindNoteCardEvents(el) {
   el.querySelectorAll('.note-card').forEach(card => {
     card.onclick = (e) => {
-      if (e.target.closest('.nc-del')) return;
+      if (e.target.closest('.nc-del') || e.target.closest('.nc-move')) return;
       const note = state.notes.find(n => n.id === card.dataset.note);
-      if (note) openNoteInEditor(note), setView('editor');
+      if (note) { openNoteInEditor(note); setView('editor'); }
     };
+    card.ondblclick = (e) => {
+      if (e.target.closest('.nc-del') || e.target.closest('.nc-move')) return;
+      const note = state.notes.find(n => n.id === card.dataset.note);
+      if (!note) return;
+      const { nb, sec } = locOf(note);
+      if (nb && sec) { state.currentNotebookId = nb.id; state.currentSectionId = sec.id; persistLastSelection(); }
+      openMoveModal(note);
+    };
+    // 拖动页面到某个分区，快速移动
+    card.draggable = true;
+    card.ondragstart = (e) => {
+      const id = card.dataset.note;
+      state.dragNoteId = id;
+      try { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; } catch (err) { /* ignore */ }
+      card.classList.add('dragging');
+    };
+    card.ondragend = () => { card.classList.remove('dragging'); state.dragNoteId = null; };
+  });
+  // 分区作为放置目标
+  el.querySelectorAll('.sec-row').forEach(row => {
+    row.ondragover = (e) => { if (!state.dragNoteId) return; e.preventDefault(); e.stopPropagation(); row.classList.add('drop-target'); };
+    row.ondragleave = () => row.classList.remove('drop-target');
+    row.ondrop = async (e) => {
+      if (!state.dragNoteId) return;
+      e.preventDefault(); e.stopPropagation();
+      row.classList.remove('drop-target');
+      const noteId = state.dragNoteId;
+      state.dragNoteId = null;
+      const nbId = row.dataset.nbOfSec, secId = row.dataset.secToggle;
+      await moveNoteTo(noteId, nbId, secId);
+    };
+  });
+  el.querySelectorAll('.nc-move').forEach(btn => btn.onclick = (e) => {
+    e.stopPropagation();
+    const note = state.notes.find(n => n.id === btn.dataset.move);
+    if (note) openMoveModal(note);
   });
   el.querySelectorAll('.nc-del').forEach(btn => btn.onclick = async (e) => {
     e.stopPropagation();
@@ -368,14 +526,229 @@ function renderNotesList(filter) {
     const idx = state.notes.findIndex(n => n.id === id);
     if (idx < 0) return;
     const n = state.notes[idx];
-    const r = await api.dialog.message({ type: 'question', title: '删除笔记', message: `确定删除「${n.title || '未命名笔记'}」吗？`, detail: '笔记库中的这条记录会被移除；如果它对应着磁盘上的文件，原文件不会被删除。', buttons: ['取消', '删除'], defaultId: 0, cancelId: 0 });
+    const r = await api.dialog.message({ type: 'question', title: '删除页面', message: `确定删除「${n.title || '未命名笔记'}」吗？`, detail: '页面会从当前笔记本中移除；如果它对应着磁盘上的外部文件，原文件不会被删除。', buttons: ['取消', '删除'], defaultId: 0, cancelId: 0 });
     if (r !== 1) return;
     await api.store.deleteNote(id);
     state.notes.splice(idx, 1);
     if (state.activeNote && state.activeNote.id === id) { state.activeNote = null; showWelcome(); }
     renderNotesList($('#side-search').value);
-    toast('已删除笔记', 'info');
+    toast('已删除页面', 'info');
   });
+}
+
+function renderNotesList(filter) {
+  const el = $('#notes-list');
+  if (!el) return;
+  const q = (filter || '').trim();
+  if (q) { renderSearchResults(el, q); return; }
+
+  const nb = currentNotebook();
+  if (!nb) { el.innerHTML = `<div class="empty-tip">还没有笔记本</div>`; return; }
+
+  let html = '';
+  for (const nbItem of state.notebooks) {
+    const nbNotes = state.notes.filter(n => n.notebookId === nbItem.id);
+    const nbCollapsed = !!state.collapsedNotebooks[nbItem.id];
+    const isCurNb = nbItem.id === state.currentNotebookId;
+    html += `<div class="nb-group${nbCollapsed ? ' collapsed' : ''}" data-nb="${esc(nbItem.id)}">
+      <div class="nb-row" data-nb-toggle="${esc(nbItem.id)}">
+        <span class="nb-caret">▾</span><span class="nb-ico">📓</span>
+        <span class="nb-name" title="${esc(nbItem.name)}">${esc(nbItem.name)}</span>
+        <span class="nb-count">${nbNotes.length}</span>
+        <span class="row-actions">
+          <button class="ra-btn" data-nb-add-sec="${esc(nbItem.id)}" title="在「${esc(nbItem.name)}」下新建分区">＋</button>
+          <button class="ra-btn" data-nb-rename="${esc(nbItem.id)}" title="重命名笔记本">✎</button>
+          ${state.notebooks.length > 1 ? `<button class="ra-btn" data-nb-del="${esc(nbItem.id)}" title="删除笔记本（页面会转移到其它笔记本）">🗑</button>` : ''}
+        </span>
+      </div>
+      <div class="nb-body">
+        ${nbItem.sections.map(sec => {
+          const secNotes = state.notes.filter(n => n.notebookId === nbItem.id && n.sectionId === sec.id);
+          const secCollapsed = !!state.collapsedSections[sec.id];
+          const isCurSec = isCurNb && sec.id === state.currentSectionId;
+          return `<div class="sec-group${secCollapsed ? ' collapsed' : ''}" data-sec="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}">
+            <div class="sec-row${isCurSec ? ' current' : ''}" data-sec-toggle="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}">
+              <span class="sec-caret">▾</span><span class="sec-ico">📂</span>
+              <span class="sec-name" title="${esc(sec.name)}">${esc(sec.name)}</span>
+              <span class="sec-count">${secNotes.length}</span>
+              <span class="row-actions">
+                <button class="ra-btn" data-sec-new-md="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}" title="在此分区新建 Markdown 页面">M↓</button>
+                <button class="ra-btn" data-sec-new-rich="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}" title="在此分区新建富文本页面">✎</button>
+                <button class="ra-btn" data-sec-rename="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}" title="重命名分区">✎</button>
+                <button class="ra-btn" data-sec-del="${esc(sec.id)}" data-nb-of-sec="${esc(nbItem.id)}" title="删除分区（页面会转移到本笔记本的第一个分区）">🗑</button>
+              </span>
+            </div>
+            <div class="notes-list">${secNotes.length ? secNotes.map(noteCardHtml).join('') : `<div class="empty-tip" style="padding:10px 6px">分区为空，点「M↓」或「✎」新建页面</div>`}</div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+  el.innerHTML = html;
+
+  // 折叠 / 展开 + 选中当前笔记本
+  el.querySelectorAll('.nb-row').forEach(row => {
+    row.onclick = (e) => {
+      if (e.target.closest('.ra-btn')) return;
+      const id = row.dataset.nbToggle;
+      state.collapsedNotebooks[id] = !state.collapsedNotebooks[id];
+      state.currentNotebookId = id;
+      const nbObj = state.notebooks.find(x => x.id === id);
+      if (nbObj && !nbObj.sections.some(s => s.id === state.currentSectionId)) state.currentSectionId = nbObj.sections[0].id;
+      persistLastSelection();
+      renderNotesList();
+    };
+  });
+  el.querySelectorAll('.sec-row').forEach(row => {
+    row.onclick = (e) => {
+      if (e.target.closest('.ra-btn')) return;
+      const secId = row.dataset.secToggle;
+      const nbId = row.dataset.nbOfSec;
+      state.currentNotebookId = nbId;
+      state.currentSectionId = secId;
+      persistLastSelection();
+      renderNotesList();
+    };
+  });
+  // 笔记本操作
+  el.querySelectorAll('[data-nb-add-sec]').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const nbId = btn.dataset.nbAddSec;
+    const name = await promptInput({ title: '新建分区', label: '分区名称', value: '新分区', placeholder: '例如：第一章、待办、灵感' });
+    if (!name) return;
+    const sec = await api.store.addSection(nbId, name);
+    if (sec) {
+      const nbObj = state.notebooks.find(x => x.id === nbId);
+      if (nbObj) nbObj.sections.push(sec);
+      state.currentNotebookId = nbId; state.currentSectionId = sec.id;
+      persistLastSelection();
+      renderNotesList($('#side-search').value);
+      toast(`已创建分区「${sec.name}」`, 'ok');
+    }
+  });
+  el.querySelectorAll('[data-nb-rename]').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const nbId = btn.dataset.nbRename;
+    const nbObj = state.notebooks.find(x => x.id === nbId);
+    if (!nbObj) return;
+    const name = await promptInput({ title: '重命名笔记本', label: '笔记本名称', value: nbObj.name });
+    if (!name || name === nbObj.name) return;
+    const updated = await api.store.renameNotebook(nbId, name);
+    if (updated) { nbObj.name = updated.name || name; renderNotesList($('#side-search').value); toast('已重命名', 'ok'); }
+  });
+  el.querySelectorAll('[data-nb-del]').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const nbId = btn.dataset.nbDel;
+    const nbObj = state.notebooks.find(x => x.id === nbId);
+    if (!nbObj) return;
+    const count = state.notes.filter(n => n.notebookId === nbId).length;
+    const r = await api.dialog.message({ type: 'question', title: '删除笔记本', message: `确定删除笔记本「${nbObj.name}」吗？`, detail: count ? `其中的 ${count} 个页面会转移到其它笔记本的第一个分区。` : '这是空笔记本，删除后无法恢复。', buttons: ['取消', '删除'], defaultId: 0, cancelId: 0 });
+    if (r !== 1) return;
+    await api.store.deleteNotebook(nbId);
+    state.notebooks = normalizeNotebooks(state.notebooks.filter(x => x.id !== nbId));
+    const first = state.notebooks[0];
+    const firstSec = first.sections[0];
+    for (const n of state.notes) if (n.notebookId === nbId) { n.notebookId = first.id; n.sectionId = firstSec.id; }
+    if (state.currentNotebookId === nbId) { state.currentNotebookId = first.id; state.currentSectionId = firstSec.id; persistLastSelection(); }
+    renderNotesList($('#side-search').value);
+    toast('已删除笔记本', 'info');
+  });
+  // 分区操作
+  el.querySelectorAll('[data-sec-new-md]').forEach(btn => btn.onclick = (e) => {
+    e.stopPropagation();
+    selectSection(btn.dataset.nbOfSec, btn.dataset.secNewMd);
+    newNote('md', { notebookId: btn.dataset.nbOfSec, sectionId: btn.dataset.secNewMd });
+  });
+  el.querySelectorAll('[data-sec-new-rich]').forEach(btn => btn.onclick = (e) => {
+    e.stopPropagation();
+    selectSection(btn.dataset.nbOfSec, btn.dataset.secNewRich);
+    newNote('rich', { notebookId: btn.dataset.nbOfSec, sectionId: btn.dataset.secNewRich });
+  });
+  el.querySelectorAll('[data-sec-rename]').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const nbId = btn.dataset.nbOfSec, secId = btn.dataset.secRename;
+    const nbObj = state.notebooks.find(x => x.id === nbId);
+    const sec = nbObj && nbObj.sections.find(s => s.id === secId);
+    if (!sec) return;
+    const name = await promptInput({ title: '重命名分区', label: '分区名称', value: sec.name });
+    if (!name || name === sec.name) return;
+    const updated = await api.store.renameSection(nbId, secId, name);
+    if (updated) { sec.name = updated.name || name; renderNotesList($('#side-search').value); toast('已重命名', 'ok'); }
+  });
+  el.querySelectorAll('[data-sec-del]').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const nbId = btn.dataset.nbOfSec, secId = btn.dataset.secDel;
+    const nbObj = state.notebooks.find(x => x.id === nbId);
+    const sec = nbObj && nbObj.sections.find(s => s.id === secId);
+    if (!sec) return;
+    const count = state.notes.filter(n => n.sectionId === secId).length;
+    const r = await api.dialog.message({ type: 'question', title: '删除分区', message: `确定删除分区「${sec.name}」吗？`, detail: count ? `其中的 ${count} 个页面会转移到本笔记本的第一个分区。` : '这是空分区，删除后无法恢复。', buttons: ['取消', '删除'], defaultId: 0, cancelId: 0 });
+    if (r !== 1) return;
+    await api.store.deleteSection(nbId, secId);
+    nbObj.sections = nbObj.sections.filter(s => s.id !== secId);
+    if (!nbObj.sections.length) nbObj.sections.push({ id: 'sec_' + nbObj.id + '_default', name: '默认分区', createdAt: Date.now() });
+    const target = nbObj.sections[0];
+    for (const n of state.notes) if (n.sectionId === secId) { n.notebookId = nbId; n.sectionId = target.id; }
+    if (state.currentSectionId === secId) { state.currentSectionId = target.id; persistLastSelection(); }
+    renderNotesList($('#side-search').value);
+    toast('已删除分区', 'info');
+  });
+
+  bindNoteCardEvents(el);
+}
+
+/** 选中某个分区（同步高亮与「新建」的归属） */
+function selectSection(nbId, secId) {
+  state.currentNotebookId = nbId;
+  state.currentSectionId = secId;
+  state.collapsedNotebooks[nbId] = false;
+  state.collapsedSections[secId] = false;
+  persistLastSelection();
+}
+
+/* ================= 移动页面 到其它笔记本 / 分区 ================= */
+let movingNoteId = null;
+
+/** 把页面移动到指定笔记本 / 分区（同时更新本地存储与界面） */
+async function moveNoteTo(noteId, nbId, secId) {
+  const note = state.notes.find(n => n.id === noteId);
+  if (!note) return false;
+  if (note.notebookId === nbId && note.sectionId === secId) { toast('页面已在该分区中', 'info'); return true; }
+  const updated = await api.store.moveNote(noteId, nbId, secId);
+  if (!updated) { toast('移动失败', 'err'); return false; }
+  note.notebookId = updated.notebookId || nbId;
+  note.sectionId = updated.sectionId || secId;
+  const nbObj = state.notebooks.find(x => x.id === note.notebookId);
+  const sec = nbObj && nbObj.sections.find(s => s.id === note.sectionId);
+  state.collapsedNotebooks[note.notebookId] = false;
+  if (sec) state.collapsedSections[note.sectionId] = false;
+  // 若当前编辑的正是这个页面，同步其归属
+  if (state.activeNote && state.activeNote.id === noteId) { state.activeNote.notebookId = note.notebookId; state.activeNote.sectionId = note.sectionId; }
+  renderNotesList($('#side-search').value);
+  toast(`已移动到「${nbObj ? nbObj.name : ''}${sec ? ' / ' + sec.name : ''}」`, 'ok');
+  return true;
+}
+
+function openMoveModal(note) {
+  movingNoteId = note.id;
+  const nbSel = $('#move-notebook');
+  const secSel = $('#move-section');
+  nbSel.innerHTML = state.notebooks.map(nb => `<option value="${esc(nb.id)}">${esc(nb.name)}</option>`).join('');
+  const { nb } = locOf(note);
+  nbSel.value = (nb && nb.id) || state.notebooks[0].id;
+  const fillSec = () => {
+    const cur = state.notebooks.find(x => x.id === nbSel.value);
+    secSel.innerHTML = cur ? cur.sections.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('') : '';
+    if (cur && cur.id === note.notebookId && cur.sections.some(s => s.id === note.sectionId)) secSel.value = note.sectionId;
+  };
+  fillSec();
+  nbSel.onchange = fillSec;
+  $('#btn-move-ok').onclick = async () => {
+    const nid = nbSel.value, sid = secSel.value;
+    const ok = await moveNoteTo(note.id, nid, sid);
+    if (ok) $('#move-modal').hidden = true;
+  };
+  $('#move-modal').hidden = false;
 }
 
 /* ================= 保存 / 导出 ================= */

@@ -2,8 +2,12 @@
 const api = window.moji;
 
 export const state = {
-  notes: [],            // 笔记 {id,title,content,createdAt,updatedAt,notebook}
-  notebooks: [],
+  notes: [],            // 笔记 {id,title,content,format,createdAt,updatedAt,notebookId,sectionId}
+  notebooks: [],        // 笔记本 [{id,name,sections:[{id,name}]}]
+  currentNotebookId: '', // 当前选中的笔记本
+  currentSectionId: '',  // 当前选中的分区（新建页面归属）
+  collapsedNotebooks: {}, // 折叠状态 {nbId: true}
+  collapsedSections: {},  // 折叠状态 {secId: true}
   settings: {},
   activeNoteId: null,
   activeNote: null,     // 当前编辑中的笔记对象（含保存路径）

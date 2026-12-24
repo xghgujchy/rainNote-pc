@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' app: file: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' app:; style-src 'self' 'unsafe-inline' app:; img-src 'self' data: blob: file: app: https: http:; font-src 'self' data: app:; media-src 'self' file: data: blob: app:; connect-src 'self' app: data: blob: file:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app: file: data: blob: rain-asset:; script-src 'self' 'unsafe-inline' 'unsafe-eval' app:; style-src 'self' 'unsafe-inline' app:; img-src 'self' data: blob: file: app: rain-asset: https: http:; font-src 'self' data: app:; media-src 'self' file: data: blob: app: rain-asset:; connect-src 'self' app: data: blob: file: rain-asset:;">
 <title>rainNote</title>
 <link rel="stylesheet" href="app.css">
 </head>
@@ -43,8 +43,13 @@
       <div class="side-body">
         <div class="side-pane active" id="pane-notes">
           <div class="side-actions">
-            <button id="btn-new-md" class="mini-btn">＋ Markdown 笔记</button>
-            <button id="btn-new-blank" class="mini-btn ghost">＋ 空白便签</button>
+            <button id="btn-new-rich" class="mini-btn primary" title="新建富文本页面（所见即所得，可插入图片）">✎ 富文本</button>
+            <button id="btn-new-md" class="mini-btn" title="新建 Markdown 页面">M↓ Markdown</button>
+            <button id="btn-new-blank" class="mini-btn ghost" title="新建空白便签 (Ctrl+Shift+N)">＋</button>
+          </div>
+          <div class="tree-head">
+            <span class="tree-head-label">笔记本 / 分区 / 页面</span>
+            <button id="btn-add-notebook" class="tree-add" title="新建笔记本">＋ 笔记本</button>
           </div>
           <div id="notes-list" class="notes-list"></div>
         </div>
@@ -81,10 +86,10 @@
         </div>
       </section>
 
-      <!-- Markdown 笔记编辑视图 -->
+      <!-- Markdown / 富文本 笔记编辑视图 -->
       <section class="view editor-view" id="view-editor" hidden>
         <div class="editor-toolbar">
-          <div class="toolbar-group">
+          <div class="toolbar-group" id="md-toolbar">
             <button class="tbtn" data-md="bold" title="加粗 (Ctrl+B)"><b>B</b></button>
             <button class="tbtn" data-md="italic" title="斜体 (Ctrl+I)"><i>I</i></button>
             <button class="tbtn" data-md="strike" title="删除线"><s>S</s></button>
@@ -102,9 +107,36 @@
             <span class="tsep"></span>
             <button class="tbtn" data-md="table" title="插入表格">▦ 表格</button>
             <button class="tbtn" data-md="link" title="插入链接">🔗</button>
-            <button class="tbtn" data-md="image" title="插入图片">🖼</button>
+            <button class="tbtn" data-md="image" title="插入图片（也可直接粘贴 / 拖入图片）">🖼</button>
             <button class="tbtn" data-md="math" title="插入数学公式">∑</button>
             <button class="tbtn" data-md="hr" title="分割线">—</button>
+          </div>
+          <div class="toolbar-group" id="rich-toolbar" hidden>
+            <button class="tbtn" data-rich="bold" title="加粗 (Ctrl+B)"><b>B</b></button>
+            <button class="tbtn" data-rich="italic" title="斜体 (Ctrl+I)"><i>I</i></button>
+            <button class="tbtn" data-rich="underline" title="下划线 (Ctrl+U)"><u>U</u></button>
+            <button class="tbtn" data-rich="strike" title="删除线"><s>S</s></button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-rich="size+" title="增大选中文字字号">A+</button>
+            <button class="tbtn" data-rich="size-" title="减小选中文字字号">A−</button>
+            <button class="tbtn" data-rich="color" title="文字颜色">🎨</button>
+            <button class="tbtn" data-rich="back" title="文字背景色">🖌</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-rich="h1" title="一级标题">H1</button>
+            <button class="tbtn" data-rich="h2" title="二级标题">H2</button>
+            <button class="tbtn" data-rich="h3" title="三级标题">H3</button>
+            <button class="tbtn" data-rich="p" title="正文段落">正文</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-rich="ul" title="无序列表">• 列表</button>
+            <button class="tbtn" data-rich="ol" title="有序列表">1. 列表</button>
+            <button class="tbtn" data-rich="quote" title="引用">❝ 引用</button>
+            <button class="tbtn" data-rich="code" title="行内代码">&lt;/&gt;</button>
+            <span class="tsep"></span>
+            <button class="tbtn" data-rich="table" title="插入表格">▦ 表格</button>
+            <button class="tbtn" data-rich="link" title="插入链接">🔗 链接</button>
+            <button class="tbtn" data-rich="image" title="插入图片（也可直接粘贴 / 拖入图片）">🖼 图片</button>
+            <button class="tbtn" data-rich="hr" title="分割线">—</button>
+            <button class="tbtn" data-rich="clear" title="清除格式">⌫ 清除格式</button>
           </div>
           <div class="toolbar-right">
             <button class="tbtn guide-btn" id="btn-md-guide" title="Markdown 语法提示（Ctrl+Shift+H）">？语法提示</button>
@@ -114,11 +146,13 @@
               <button data-vm="split" class="active" title="分栏">分栏</button>
               <button data-vm="preview" title="仅预览">预览</button>
             </div>
+            <button class="tbtn fmt-toggle" id="btn-toggle-format" title="在 Markdown 与富文本之间转换当前页面">⇄ 转为富文本</button>
           </div>
         </div>
         <div class="editor-body mode-split" id="editor-body">
           <div class="editor-pane">
             <textarea id="md-input" spellcheck="false" placeholder="在这里用 Markdown 记录你的想法…"></textarea>
+            <div id="rich-input" class="rich-input md-content" contenteditable="true" spellcheck="false" data-placeholder="在这里直接写，所见即所得；可粘贴或拖入图片…" hidden></div>
           </div>
           <div class="preview-pane" id="md-preview"><div class="md-content" id="md-render"></div></div>
         </div>
@@ -253,6 +287,35 @@
       </div>
       <div class="modal-foot">
         <button class="btn ghost" data-close="settings-modal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用输入弹窗（新建笔记本 / 分区、重命名等） -->
+  <div class="modal-mask" id="prompt-modal" hidden>
+    <div class="modal small">
+      <div class="modal-head"><h3 id="prompt-title">输入名称</h3><button class="modal-close" data-close="prompt-modal">✕</button></div>
+      <div class="modal-body">
+        <div class="prompt-field"><label for="prompt-input" id="prompt-label">名称</label><input id="prompt-input" type="text" autocomplete="off"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close="prompt-modal">取消</button>
+        <button class="btn primary" id="btn-prompt-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 移动页面到其它笔记本 / 分区 -->
+  <div class="modal-mask" id="move-modal" hidden>
+    <div class="modal small">
+      <div class="modal-head"><h3>移动页面</h3><button class="modal-close" data-close="move-modal">✕</button></div>
+      <div class="modal-body">
+        <div class="prompt-field"><label for="move-notebook">目标笔记本</label><select id="move-notebook"></select></div>
+        <div class="prompt-field" style="margin-top:10px"><label for="move-section">目标分区</label><select id="move-section"></select></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close="move-modal">取消</button>
+        <button class="btn primary" id="btn-move-ok">移动到此处</button>
       </div>
     </div>
   </div>

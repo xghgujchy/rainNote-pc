@@ -19,11 +19,13 @@ export function tableMarkdown(rows, cols) {
 }
 
 let bound = false;
+let currentInsert = null;
 
 /** 打开「插入表格」弹窗；确认后回调 onInsert(rows, cols) */
 export function openTablePicker(onInsert) {
   const modal = $('#table-modal');
   if (!modal) return;
+  currentInsert = onInsert;
   modal.hidden = false;
 
   const rowsEl = $('#tp-rows');
@@ -68,7 +70,7 @@ export function openTablePicker(onInsert) {
       const r = clamp($('#tp-rows').value, 1, 30);
       const c = clamp($('#tp-cols').value, 1, 12);
       modal.hidden = true;
-      if (typeof onInsert === 'function') onInsert(r, c);
+      if (typeof currentInsert === 'function') currentInsert(r, c);
     });
   }
 
