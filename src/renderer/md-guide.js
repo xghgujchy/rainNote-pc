@@ -162,7 +162,7 @@ export function openMdGuide(insertFn) {
     $$('#mdguide-list .mg-item').forEach(r => r.classList.toggle('active', parseInt(r.dataset.idx, 10) === idx));
     const cur = $('#mdguide-render');
     cur.innerHTML = '';
-    renderMarkdownTo(cur, item.md);
+    renderMarkdownTo(cur, item.md, { enhance: false });
     const src = $('#mdguide-src');
     if (src) src.textContent = item.md;
   }

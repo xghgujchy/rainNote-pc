@@ -281,6 +281,30 @@ button { cursor: pointer; }
 .md-content .hljs-variable, .md-content .hljs-params { color: #e2e8f0; }
 .md-content .hljs-meta { color: #94a3b8; }
 
+/* Markdown 目录（大纲） */
+.md-content .md-toc { background: #faf8f3; border: 1px solid #edeae3; border-radius: 10px; margin: 2px 0 18px; padding: 2px 14px; }
+.md-content .md-toc-head { display: flex; align-items: center; width: 100%; border: 0; background: transparent; color: #0f172a; font-family: inherit; font-size: 13.5px; font-weight: 700; padding: 9px 0; text-align: left; cursor: pointer; }
+.md-content .md-toc-ico { color: #8a8580; font-size: 12px; width: 16px; text-align: center; flex: 0 0 16px; }
+.md-content .md-toc-title { flex: 1; }
+.md-content .md-toc-count { color: #8a8580; font-weight: 400; font-size: 12px; }
+.md-content .md-toc[data-open="0"] .md-toc-list { display: none; }
+.md-content .md-toc-list { padding: 4px 0 8px; border-top: 1px solid #efece5; }
+.md-content .md-toc-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: #475569; font-family: inherit; font-size: 13.5px; line-height: 1.5; padding: 5px 6px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.md-content .md-toc-item:hover { background: #f1efea; color: #0f172a; }
+.md-content .md-toc-item.lv1 { padding-left: 20px; }
+.md-content .md-toc-item.lv2 { padding-left: 34px; font-size: 13px; }
+.md-content .md-toc-item.lv3 { padding-left: 48px; font-size: 12.5px; }
+.md-content .md-toc-item.lv4, .md-content .md-toc-item.lv5 { padding-left: 60px; font-size: 12.5px; color: #64748b; }
+
+/* Markdown 标题折叠（箭头用伪元素，不影响标题文字） */
+.md-content .md-body .md-h { position: relative; cursor: pointer; }
+.md-content .md-body .md-h::before { content: "▾"; position: absolute; left: -1.05em; top: 50%; transform: translateY(-50%); width: 1em; text-align: center; font-size: .72em; line-height: 1; color: #94a3b8; }
+.md-content .md-body .md-h.md-folded::before { content: "▸"; }
+.md-content .md-body .md-h:hover::before { color: #475569; }
+.md-content .md-collapsed { display: none !important; }
+.md-h.md-flash { animation: mdFlash 1.1s ease; border-radius: 4px; }
+@keyframes mdFlash { 0% { background: #fef08a; } 100% { background: transparent; } }
+
 /* ---------- 通用查看器 ---------- */
 .viewer-view { background: #f3f1ed; }
 .viewer-toolbar {

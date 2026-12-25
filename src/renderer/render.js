@@ -1,5 +1,6 @@
 /* Markdown 预览渲染 + 代码高亮 */
 import { libs, sanitize } from './libs.js';
+import { esc } from './util.js';
 
 const { mdEngine, hljs } = libs;
 
@@ -29,8 +30,8 @@ function detectLang(codeEl) {
   return m ? m[1].toLowerCase() : '';
 }
 
-/** 渲染 Markdown 到目标容器（含公式、任务列表、代码高亮） */
-export function renderMarkdownTo(container, markdown) {
+/** 渲染 Markdown 到目标容器（含公式、任务列表、代码高亮、目录与标题折叠） */
+export function renderMarkdownTo(container, markdown, opts = {}) {
   if (!container) return;
   let html = '';
   try {
@@ -42,6 +43,142 @@ export function renderMarkdownTo(container, markdown) {
   container.innerHTML = html;
   container.querySelectorAll('a[href]').forEach(a => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); });
   highlightCode(container);
+  if (opts.enhance !== false) {
+    try { enhanceMarkdown(container, opts); } catch (e) { /* 目录/折叠异常不影响正文渲染 */ }
+  }
+}
+
+/* ---------------- 标题折叠 + 目录（大纲） ---------------- */
+function headingLevel(node) {
+  if (!node || node.nodeType !== 1) return 0;
+  const m = /^h([1-6])$/i.exec(node.tagName || '');
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function mdFoldMap(container) {
+  if (!container.__mdFolded) container.__mdFolded = {};
+  return container.__mdFolded;
+}
+
+/** 按各标题的折叠状态，隐藏属于折叠标题的内容（直到下一个同级或更高级标题） */
+function applyMdFold(body) {
+  const stack = [];
+  const kids = body.children;
+  for (let i = 0; i < kids.length; i++) {
+    const child = kids[i];
+    const lv = headingLevel(child);
+    let hide = false;
+    if (lv) {
+      while (stack.length && stack[stack.length - 1].lv >= lv) stack.pop();
+      for (const s of stack) { if (s.folded) { hide = true; break; } }
+      child.classList.toggle('md-collapsed', hide);
+      stack.push({ lv, folded: child.classList.contains('md-folded') });
+    } else {
+      for (const s of stack) { if (s.folded) { hide = true; break; } }
+      child.classList.toggle('md-collapsed', hide);
+    }
+  }
+}
+
+function setMdFolded(head, on, foldedMap) {
+  head.classList.toggle('md-folded', !!on);
+  foldedMap[head.getAttribute('data-fold-key')] = !!on;
+}
+
+/** 展开目标标题的所有上级折叠标题 */
+function unfoldMdAncestors(headings, idx, foldedMap) {
+  let lv = parseInt(headings[idx].getAttribute('data-level'), 10);
+  for (let i = idx - 1; i >= 0; i--) {
+    const l2 = parseInt(headings[i].getAttribute('data-level'), 10);
+    if (l2 < lv) {
+      if (headings[i].classList.contains('md-folded')) setMdFolded(headings[i], false, foldedMap);
+      lv = l2;
+    }
+  }
+}
+
+function enhanceMarkdown(container, opts = {}) {
+  let body = container.querySelector('.md-body');
+  if (!body) {
+    body = document.createElement('div');
+    body.className = 'md-body';
+    while (container.firstChild) body.appendChild(container.firstChild);
+    container.appendChild(body);
+  }
+  const headings = body.querySelectorAll('h1, h2, h3, h4, h5, h6');
+  if (!headings.length) return;
+  const foldOn = opts.fold !== false;
+  const foldedMap = mdFoldMap(container);
+
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    const lv = headingLevel(h);
+    const text = (h.textContent || '').replace(/\s+/g, ' ').trim();
+    const key = lv + ':' + text;
+    h.setAttribute('data-level', String(lv));
+    h.setAttribute('data-fold-key', key);
+    h.setAttribute('id', 'md-h-' + i);
+    h.classList.add('md-h');
+    if (foldedMap[key]) h.classList.add('md-folded');
+    h.addEventListener('click', ((head, k) => (ev) => {
+      if (!foldOn) return;
+      const t = ev.target;
+      if (t && t.closest && t.closest('a')) return; // 标题里的链接正常点击
+      if (window.getSelection && String(window.getSelection()).length > 0) return; // 选字时不触发折叠
+      const on = !head.classList.contains('md-folded');
+      setMdFolded(head, on, foldedMap);
+      applyMdFold(body);
+    })(h, key));
+  }
+
+  // 2 个及以上标题才生成目录
+  if (opts.toc !== false && headings.length >= 2) {
+    let base = 6;
+    for (let i = 0; i < headings.length; i++) base = Math.min(base, parseInt(headings[i].getAttribute('data-level'), 10));
+    const toc = document.createElement('div');
+    toc.className = 'md-toc';
+    toc.setAttribute('data-open', '1');
+    let html = '<button class="md-toc-head" type="button" aria-expanded="true">' +
+      '<span class="md-toc-ico">▾</span><span class="md-toc-title">目录</span>' +
+      '<span class="md-toc-count">' + headings.length + ' 个标题</span></button>' +
+      '<div class="md-toc-list">';
+    for (let i = 0; i < headings.length; i++) {
+      const lv = parseInt(headings[i].getAttribute('data-level'), 10);
+      let label = (headings[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!label) label = '标题 ' + (i + 1);
+      const dep = Math.max(0, Math.min(5, lv - base));
+      html += '<button class="md-toc-item lv' + dep + '" type="button" data-idx="' + i + '">' + esc(label) + '</button>';
+    }
+    html += '</div>';
+    toc.innerHTML = html;
+    body.parentNode.insertBefore(toc, body);
+
+    const headBtn = toc.querySelector('.md-toc-head');
+    headBtn.addEventListener('click', () => {
+      const closing = toc.getAttribute('data-open') !== '0';
+      toc.setAttribute('data-open', closing ? '0' : '1');
+      headBtn.setAttribute('aria-expanded', closing ? 'false' : 'true');
+      const ico = toc.querySelector('.md-toc-ico');
+      if (ico) ico.textContent = closing ? '▸' : '▾';
+    });
+
+    const items = toc.querySelectorAll('.md-toc-item');
+    items.forEach((item, idx) => {
+      item.addEventListener('click', () => {
+        const all = body.querySelectorAll('h1, h2, h3, h4, h5, h6');
+        if (idx >= all.length) return;
+        unfoldMdAncestors(all, idx, foldedMap);
+        const target = all[idx];
+        if (target.classList.contains('md-folded')) setMdFolded(target, false, foldedMap);
+        applyMdFold(body);
+        target.classList.add('md-flash');
+        setTimeout(() => target.classList.remove('md-flash'), 1200);
+        if (target.scrollIntoView) target.scrollIntoView({ block: 'start' });
+      });
+    });
+  }
+
+  if (foldOn) applyMdFold(body);
 }
 
 /** 渲染富文本 HTML（内容为编辑器产出的 HTML，经 DOMPurify 清理后展示） */
@@ -49,6 +186,7 @@ export function renderHtmlTo(container, html) {
   if (!container) return;
   container.innerHTML = sanitize(html || '');
   container.querySelectorAll('a[href]').forEach(a => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); });
+  container.__mdFolded = {};
 }
 
 /** 富文本 HTML → 纯文本（用于搜索、摘要、字数统计） */

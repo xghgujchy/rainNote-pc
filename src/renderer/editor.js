@@ -83,6 +83,7 @@ export function openNoteInEditor(note, opts = {}) {
   state.activeNoteId = note.id;
   state.dirty = false;
   state.notePath = note.filePath || null;
+  if (renderEl) renderEl.__mdFolded = {}; // 切换页面时清空旧的折叠状态
   const fmt = fmtOf(note);
   setEditorFormat(fmt);
   if (fmt === 'html') {
