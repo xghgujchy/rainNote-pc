@@ -20,6 +20,7 @@ const DOCS_DIR = path.join(tmpDir, 'docs');
 const store = new Store(path.join(tmpDir, 'userData'));
 const assets = new Assets(DOCS_DIR);
 let win;
+let lastClip = '';
 
 function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
 let pass = 0, fail = 0;
@@ -100,8 +101,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('md:render', (e, c) => ({ html: markdownToPreviewHtml(c || '') }));
   ipcMain.handle('md:render-doc', (e, c, t) => ({ html: markdownToHtml(c || '', { title: t || '', inline: false }) }));
   ipcMain.handle('dialog:message', async () => 1);
-  ipcMain.handle('clipboard:read', () => '');
-  ipcMain.handle('clipboard:write', () => true);
+  ipcMain.handle('clipboard:read', () => lastClip);
+  ipcMain.handle('clipboard:write', (e, t) => { lastClip = String(t == null ? '' : t); return true; });
   ipcMain.handle('file:save-as', async () => ({ ok: false }));
   ipcMain.handle('file:open-dialog', async () => ({ canceled: true }));
   ipcMain.handle('file:export', async () => ({ ok: false }));
@@ -272,6 +273,89 @@ app.whenReady().then(async () => {
   if (guide.skip) ok('语法提示页示例不插目录', true, { skipped: true });
   else ok('语法提示页示例不插目录（保持示例干净）', guide.has >= 1 && guide.toc === 0, guide);
 
+  /* ---------- 9.5 代码块：语言标签 + 一键复制 ---------- */
+  const CODE_MD = '## 代码块测试\n\n```powershell\nwbtool --op get --path /Activity/Exercise/State\nwbtool --op get --path /Logbook/IsOpen\nwbtool bypassed\n```\n\n```\nplain line 1\nplain line 2\n```\n';
+  await win.webContents.executeJavaScript(`(async function(){
+    var input = document.getElementById('md-input');
+    input.value = ${JSON.stringify(CODE_MD)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(function(r){ setTimeout(r, 700); });
+  })()`);
+  const codeUI = await win.webContents.executeJavaScript(`(function(){
+    var el = document.getElementById('md-render');
+    var wraps = Array.from(el.querySelectorAll('.md-body .md-code'));
+    var pres = wraps.map(function(w){ return w.querySelector('pre'); });
+    var btns = wraps.map(function(w){ return w.querySelector('.md-code-copy'); });
+    var bars = wraps.map(function(w){ return w.querySelector('.md-code-bar'); });
+    var langs = wraps.map(function(w){ return w.querySelector('.md-code-lang').textContent; });
+    var first = wraps[0];
+    return {
+      count: wraps.length,
+      langs: langs,
+      barBeforePre: bars.every(function(b){ return b && (b.compareDocumentPosition(b.nextElementSibling) & Node.DOCUMENT_POSITION_FOLLOWING) > 0 && b.nextElementSibling.tagName === 'PRE'; }),
+      btnText: btns.map(function(b){ return b && b.textContent; }),
+      preReady: pres.every(function(p){ return p && p.dataset.copyReady === '1'; }),
+      oldPseudo: pres[0] ? getComputedStyle(pres[0], '::before').content : '',
+      btnType: btns[0] ? btns[0].type : '',
+      bg: wraps[0] ? getComputedStyle(wraps[0]).backgroundColor : '',
+      preTextHasBtn: pres[0] ? /复制/.test(pres[0].textContent) : false,
+      btnH: btns[0] ? Math.round(btns[0].getBoundingClientRect().height) : 0
+    };
+  })()`);
+  ok('每个代码块包裹为 .md-code 且带顶部栏与复制按钮', codeUI.count === 2 && codeUI.langs.join(',') === 'powershell,代码' && codeUI.barBeforePre && codeUI.preReady
+    && codeUI.btnText.every(t => t === '复制') && codeUI.btnType === 'button' && codeUI.btnH > 0 && codeUI.preTextHasBtn === false, codeUI);
+
+  await win.webContents.executeJavaScript(`(async function(){
+    var el = document.getElementById('md-render');
+    el.querySelectorAll('.md-code-copy')[0].click();
+    await new Promise(function(r){ setTimeout(r, 150); });
+  })()`);
+  const copy1 = await win.webContents.executeJavaScript(`(function(){
+    var el = document.getElementById('md-render');
+    var b = el.querySelectorAll('.md-code-copy')[0];
+    var pre = el.querySelectorAll('.md-code pre')[0];
+    return { text: b.textContent, cls: b.className, hl: pre.querySelector('.hljs-keyword') ? pre.querySelector('.hljs-keyword').textContent : '' };
+  })()`);
+  const expect1 = 'wbtool --op get --path /Activity/Exercise/State\nwbtool --op get --path /Logbook/IsOpen\nwbtool bypassed';
+  ok('点击复制写入原始代码（不含按钮文字、语法高亮标签已还原）', lastClip === expect1 && !/复制/.test(lastClip), { clip: lastClip, expect: expect1 });
+  ok('复制后按钮反馈「已复制」', copy1.text === '已复制' && copy1.cls.includes('copied'), copy1);
+
+  await wait(1750);
+  const copy1Reset = await win.webContents.executeJavaScript(`(function(){
+    var b = document.querySelectorAll('#md-render .md-code-copy')[0];
+    return { text: b.textContent, cls: b.className };
+  })()`);
+  ok('按钮 1.6 秒后恢复为「复制」', copy1Reset.text === '复制' && !/copied/.test(copy1Reset.cls), copy1Reset);
+
+  await win.webContents.executeJavaScript(`(async function(){
+    var el = document.getElementById('md-render');
+    el.querySelectorAll('.md-code-copy')[1].click();
+    await new Promise(function(r){ setTimeout(r, 150); });
+  })()`);
+  ok('无语言代码块（显示「代码」）同样可复制纯文本', lastClip === 'plain line 1\nplain line 2', { clip: lastClip });
+
+  /* ---------- 9.6 语法提示页示例里的代码块也有复制按钮 ---------- */
+  const guideCopy = await win.webContents.executeJavaScript(`(async function(){
+    var b = document.getElementById('btn-md-guide');
+    if (!b) return { skip: true };
+    b.click();
+    await new Promise(function(r){ setTimeout(r, 400); });
+    var items = document.querySelectorAll('#mdguide-list .mg-item');
+    var totalCode = 0, totalBtn = 0;
+    for (var i = 0; i < Math.min(items.length, 12); i++) {
+      items[i].click();
+      await new Promise(function(r){ setTimeout(r, 60); });
+      var r = document.getElementById('mdguide-render');
+      totalCode += r.querySelectorAll('.md-code').length;
+      totalBtn += r.querySelectorAll('.md-code-copy').length;
+    }
+    var close = document.querySelector('#mdguide-modal [data-close], #mdguide-modal .modal-close');
+    if (close) close.click();
+    return { skip: false, totalCode: totalCode, totalBtn: totalBtn };
+  })()`);
+  if (guideCopy.skip) ok('语法提示页示例代码块有复制按钮', true, { skipped: true });
+  else ok('语法提示页示例代码块有复制按钮', guideCopy.totalCode >= 1 && guideCopy.totalCode === guideCopy.totalBtn, guideCopy);
+
   /* ---------- 10. 无控制台错误 ---------- */
   const real = logs.filter(l => !/Electron Security Warning/.test(l));
   ok('无控制台错误', real.length === 0, real.slice(0, 5));
@@ -299,6 +383,25 @@ app.whenReady().then(async () => {
     await wait(500);
     const img = await win.webContents.capturePage();
     fs.writeFileSync(path.join(shotDir, 'pc-md-toc-fold.png'), img.toPNG());
+    // 代码块复制按钮效果图
+    await win.webContents.executeJavaScript(`(async function(){
+      var input = document.getElementById('md-input');
+      input.value = '## 代码块一键复制\\n\\n' +
+        '\`\`\`powershell\\n' +
+        'wbtool --op get --path /Activity/Exercise/State\\n' +
+        'wbtool --op get --path /Logbook/IsOpen\\n' +
+        'wbtool --op get --path /Ui/Test/Roamer/Info\\n' +
+        'wbtool bypassed\\n' +
+        '\`\`\`\\n\\n正文段落说明。';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(function(r){ setTimeout(r, 700); });
+      var btn = document.querySelector('#md-render .md-code-copy');
+      if (btn) btn.click();
+      await new Promise(function(r){ setTimeout(r, 120); });
+    })()`);
+    await wait(350);
+    const img2 = await win.webContents.capturePage();
+    fs.writeFileSync(path.join(shotDir, 'pc-code-copy.png'), img2.toPNG());
     try { win.hide(); } catch (e) {}
   } catch (e) { console.log('SHOT_FAIL', e.message); }
 

@@ -1,6 +1,6 @@
 /* Markdown 预览渲染 + 代码高亮 */
 import { libs, sanitize } from './libs.js';
-import { esc } from './util.js';
+import { esc, copyToClipboard } from './util.js';
 
 const { mdEngine, hljs } = libs;
 
@@ -43,9 +43,84 @@ export function renderMarkdownTo(container, markdown, opts = {}) {
   container.innerHTML = html;
   container.querySelectorAll('a[href]').forEach(a => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); });
   highlightCode(container);
+  enhanceCodeBlocks(container);
   if (opts.enhance !== false) {
     try { enhanceMarkdown(container, opts); } catch (e) { /* 目录/折叠异常不影响正文渲染 */ }
   }
+}
+
+/* ---------------- 代码块：语言标签 + 一键复制 ---------------- */
+function codeBlockText(pre) {
+  const code = pre.querySelector('code');
+  const raw = (code ? code.textContent : pre.textContent) || '';
+  // 去掉结尾多余空行（Markdown 围栏代码块通常带一个换行）
+  return String(raw).replace(/\n+$/, '');
+}
+
+async function writeClipboard(text) {
+  try {
+    if (window.moji && window.moji.clipboard && window.moji.clipboard.write) {
+      await window.moji.clipboard.write(text);
+      return true;
+    }
+  } catch (e) { /* 回退到浏览器剪贴板 */ }
+  try {
+    await copyToClipboard(text);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 给 Markdown 预览里的每个代码块加顶部栏（语言 + 复制按钮） */
+function enhanceCodeBlocks(container) {
+  if (!container) return;
+  container.querySelectorAll('pre').forEach((pre) => {
+    if (pre.dataset.copyReady === '1') return;
+    if (pre.parentElement && pre.parentElement.classList.contains('md-code')) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'md-code';
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+
+    // 只有显式写了 ```语言 才显示语言标签；自动识别的语言不展示（避免把普通文本误标成 css 等）
+    const lang = pre.getAttribute('data-lang') || '';
+    const bar = document.createElement('div');
+    bar.className = 'md-code-bar';
+
+    const langEl = document.createElement('span');
+    langEl.className = 'md-code-lang';
+    langEl.textContent = lang || '代码';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'md-code-copy';
+    btn.textContent = '复制';
+    btn.title = '复制代码';
+    btn.setAttribute('aria-label', '复制代码');
+
+    let timer = null;
+    btn.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const text = codeBlockText(pre);
+      const ok = await writeClipboard(text);
+      btn.textContent = ok ? '已复制' : '复制失败';
+      btn.classList.toggle('copied', ok);
+      btn.classList.toggle('failed', !ok);
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        btn.textContent = '复制';
+        btn.classList.remove('copied', 'failed');
+      }, 1600);
+    });
+
+    bar.appendChild(langEl);
+    bar.appendChild(btn);
+    wrap.insertBefore(bar, pre);
+    pre.dataset.copyReady = '1';
+  });
 }
 
 /* ---------------- 标题折叠 + 目录（大纲） ---------------- */

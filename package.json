@@ -1,7 +1,7 @@
 {
   "name": "rain-note-pc",
   "productName": "rainNote",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "rainNote · 桌面端 — Markdown / 富文本 / PDF / Word / 表格 / 演示 / 电子书 笔记与阅读",
   "main": "src/main/main.js",
   "author": "rainNote",
