@@ -8,6 +8,7 @@ const { Store, makeId } = require('./core/store');
 const { Assets } = require('./core/assets');
 const { describeFile, fmtSize } = require('./core/parsers');
 const { exportNote, safeName, makeHtmlFile, makeDocxBuffer } = require('./core/exporters');
+const { docxToPrintHtml, pdfToDocx } = require('./core/convert');
 const { kindOf, labelOf, isEditable, DIALOG_FILTERS, EXPORT_TARGETS, KIND_META } = require('./core/filetypes');
 const { markdownToPreviewHtml, markdownToHtml } = require('./core/md2html');
 const updater = require('./updater');
@@ -372,6 +373,44 @@ function registerIpc() {
     if (target === 'pdf' || target === 'html') return { html: makeHtmlFile(n.content || '', n.title || '未命名笔记', { format: n.format || 'md', docsDir: DOCS_DIR }) };
     if (target === 'docx') { const buf = await makeDocxBuffer(n.content || '', n.title || '未命名笔记', { format: n.format || 'md', docsDir: DOCS_DIR }); return { base64: buf.toString('base64'), size: buf.length }; }
     return null;
+  });
+
+  // Word (.docx) → PDF：mammoth 转 HTML 后用隐藏窗口打印成 PDF
+  ipcMain.handle('file:docx-to-pdf', async (e, { filePath, savePath } = {}) => {
+    if (!filePath || !fs.existsSync(filePath)) throw new Error('文件不存在: ' + filePath);
+    let outPath = savePath;
+    if (!outPath) {
+      const base = path.basename(filePath, path.extname(filePath));
+      const res = await dialog.showSaveDialog(mainWindow, {
+        title: 'Word 转为 PDF',
+        defaultPath: path.join(path.dirname(filePath), base + '.pdf'),
+        filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+      outPath = res.filePath;
+    }
+    const { html } = await docxToPrintHtml(filePath);
+    const buf = await printHtmlToPdf(html, outPath);
+    return { ok: true, filePath: outPath, size: buf.length };
+  });
+
+  // PDF → Word (.docx)：pdf.js 提取文字重组段落，再用 html2docx 生成 docx
+  ipcMain.handle('file:pdf-to-docx', async (e, { filePath, savePath } = {}) => {
+    if (!filePath || !fs.existsSync(filePath)) throw new Error('文件不存在: ' + filePath);
+    let outPath = savePath;
+    const base = path.basename(filePath, path.extname(filePath));
+    if (!outPath) {
+      const res = await dialog.showSaveDialog(mainWindow, {
+        title: 'PDF 转为 Word',
+        defaultPath: path.join(path.dirname(filePath), base + '.docx'),
+        filters: [{ name: 'Word 文档', extensions: ['docx'] }],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+      outPath = res.filePath;
+    }
+    const r = await pdfToDocx(filePath, { title: base });
+    fs.writeFileSync(outPath, r.buffer);
+    return { ok: true, filePath: outPath, size: r.buffer.length, pages: r.pages, paragraphs: r.paragraphs, headings: r.headings };
   });
 
   // 用系统默认程序打开

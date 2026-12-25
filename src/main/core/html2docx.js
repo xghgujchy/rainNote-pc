@@ -329,7 +329,8 @@ function buildDocx(html, opts = {}) {
     bodyXml = bodyXml.replace(runRe, () => drawingRun(img.relId, img.seq, cx, cy));
   }
 
-  const title = esc(opts.title || '文档');
+  // 文档属性里的标题（与正文标题分开，PDF 转 Word 时正文不再额外插入文件名标题）
+  const title = esc(opts.docTitle != null ? opts.docTitle : (opts.title || '文档'));
   const footer = opts.footer !== false;
 
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

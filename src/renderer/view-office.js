@@ -11,6 +11,7 @@ export async function renderDocx(container, meta, data, ctx) {
     <span class="vt-meta">Word 文档 · ${meta.sizeText}</span>
     <button class="vt-btn" id="docx-zoom-out">−</button><span class="vt-zoom" id="docx-zoom-label">100%</span><button class="vt-btn" id="docx-zoom-in">＋</button>
     <button class="vt-btn" id="docx-extract" title="转为 Markdown 笔记">转为笔记</button>
+    <button class="vt-btn" id="docx-to-pdf" title="把这个 Word 文档转为 PDF">转为 PDF</button>
     <button class="vt-btn" id="docx-open-ext">系统打开</button>
     <button class="vt-btn primary" id="docx-save-md" title="另存为 Markdown">另存为 MD</button>`;
   container.innerHTML = `<div class="vb-center"><div class="viewer-loading"><div class="spinner"></div>正在解析 Word 文档…</div></div>`;
@@ -56,6 +57,24 @@ export async function renderDocx(container, meta, data, ctx) {
         const out = await api.file.saveAs({ defaultName: meta.name.replace(/\.docx$/i, '') + '.md', filters: [{ name: 'Markdown', extensions: ['md'] }], content: md });
         if (out && out.ok) toast('已另存为 ' + out.filePath.split(/[\\/]/).pop(), 'ok');
       } catch (e) { toast('导出失败：' + e.message, 'err'); }
+    };
+    // Word → PDF（主进程 mammoth 转 HTML + 隐藏窗口打印，保留样式、表格、图片）
+    $('#docx-to-pdf').onclick = async () => {
+      const btn = $('#docx-to-pdf');
+      if (!btn || btn.disabled) return;
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = '正在转换…';
+      try {
+        const out = await api.file.docxToPdf({ filePath: meta.path });
+        if (out && out.canceled) return;
+        if (out && out.ok) {
+          toast(`已转为 PDF：${out.filePath.split(/[\\/]/).pop()}`, 'ok', { duration: 6000, link: { text: '打开', onClick: () => api.file.openExternal(out.filePath) } });
+        }
+      } catch (e) {
+        toast('转换失败：' + (e.message || e), 'err', { duration: 6000 });
+      } finally {
+        btn.disabled = false; btn.textContent = old;
+      }
     };
   } catch (e) {
     showError(container, 'Word 文档解析失败', e.message || String(e));

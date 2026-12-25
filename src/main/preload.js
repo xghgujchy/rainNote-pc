@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('moji', {
     saveAs: (opts) => invoke('file:save-as', opts),
     exportNote: (opts) => invoke('file:export', opts),
     exportPreview: (opts) => invoke('file:export-preview', opts),
+    docxToPdf: (opts) => invoke('file:docx-to-pdf', opts),
+    pdfToDocx: (opts) => invoke('file:pdf-to-docx', opts),
     openExternal: (p) => invoke('file:open-external', p),
     showInFolder: (p) => invoke('file:show-in-folder', p),
     trash: (p) => invoke('file:trash', p),

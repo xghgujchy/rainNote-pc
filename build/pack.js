@@ -18,7 +18,36 @@ const APP_DIR = path.join(OUT, 'resources', 'app');
 const ELECTRON_DIST = path.join(ROOT, 'node_modules', 'electron', 'dist');
 
 function log(msg) { console.log('[pack] ' + msg); }
-function rmrf(p) { if (fs.existsSync(p)) fs.rmSync(p, { recursive: true, force: true }); }
+function sleep(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (e) { /* ignore */ } }
+function rmrf(p, retries = 4) {
+  if (!fs.existsSync(p)) return;
+  for (let i = 0; ; i++) {
+    try { fs.rmSync(p, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); return; }
+    catch (e) { if (i >= retries) throw e; sleep(250); }
+  }
+}
+// 找出正在从旧打包目录（dist/rainNote-win32-x64）里运行的程序（主要是 rainNote.exe）
+function findRunningFromOut() {
+  if (process.platform !== 'win32') return [];
+  try {
+    const dir = OUT.replace(/'/g, "''");
+    const ps = [
+      "$ErrorActionPreference='SilentlyContinue';",
+      "Get-Process | ForEach-Object { $p=$_; try {",
+      `  if ($p.Path -and $p.Path.StartsWith('${dir}', [System.StringComparison]::OrdinalIgnoreCase)) { $p.Id }`,
+      "} catch {} }",
+    ].join(' ');
+    const r = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 20000,
+    });
+    return r.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  } catch (e) { return []; }
+}
+function killProcs(pids) {
+  for (const pid of pids) {
+    try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 15000 }); } catch (e) { /* 进程可能已退出 */ }
+  }
+}
 function copyDir(src, dst, filter) {
   fs.mkdirSync(dst, { recursive: true });
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
@@ -36,7 +65,21 @@ if (!fs.existsSync(path.join(ELECTRON_DIST, 'electron.exe'))) {
   process.exit(1);
 }
 log('清理输出目录 ' + OUT);
-rmrf(OUT);
+// 旧版程序还在运行会锁住 dist 目录导致 EPERM，先结束这些进程
+let running = findRunningFromOut();
+if (running.length) {
+  log(`检测到旧版程序正在运行（PID ${running.join(', ')}），先结束以释放目录…`);
+  killProcs(running);
+  for (let i = 0; i < 25 && running.length; i++) { sleep(200); running = findRunningFromOut(); }
+  if (running.length) {
+    console.error(`无法结束占用目录的进程（PID ${running.join(', ')}）。\n请手动完全退出 rainNote（含托盘/后台进程），或执行 taskkill /IM rainNote.exe /F 后重试。`);
+    process.exit(1);
+  }
+}
+try { rmrf(OUT); } catch (e) {
+  console.error(`无法清理旧打包目录：${OUT}\n原因：${e.code || ''} ${e.message}\n请关闭正在运行的 rainNote.exe 后重试。`);
+  process.exit(1);
+}
 fs.mkdirSync(OUT, { recursive: true });
 
 log('复制 Electron 运行时');

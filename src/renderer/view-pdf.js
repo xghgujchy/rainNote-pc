@@ -52,7 +52,8 @@ function createPdfViewer(container, doc, meta, ctx) {
         <button class="vt-btn" id="pdf-zoom-in" title="放大">＋</button>
         <button class="vt-btn" id="pdf-fit" title="适合宽度">适合宽度</button>
         <span class="vt-sep"></span>
-        <button class="vt-btn" id="pdf-extract" title="提取文本到新笔记">提取文本</button>
+        <button class="vt-btn" id="pdf-to-word" title="把 PDF 转为 Word (.docx)">转为 Word</button>
+        <button class="vt-btn" id="pdf-extract" title="提取文本到 txt 文件">提取文本</button>
         <button class="vt-btn" id="pdf-open-ext" title="系统默认程序打开">系统打开</button>
         <button class="vt-btn primary" id="pdf-save" title="另存为副本">另存为…</button>
       </div>`;
@@ -65,6 +66,7 @@ function createPdfViewer(container, doc, meta, ctx) {
     $('#pdf-fit').onclick = () => fitWidth();
     $('#pdf-page-input').onchange = (e) => goTo(parseInt(e.target.value || '1', 10));
     $('#pdf-extract').onclick = () => extractText();
+    $('#pdf-to-word').onclick = () => convertToWord();
     $('#pdf-open-ext').onclick = () => api.file.openExternal(meta.path);
     $('#pdf-save').onclick = async () => {
       const res = await api.file.saveAs({ defaultName: meta.name, filters: [{ name: 'PDF 文档', extensions: ['pdf'] }], content: '' });
@@ -91,6 +93,25 @@ function createPdfViewer(container, doc, meta, ctx) {
       const res = await window.moji.file.saveAs({ defaultName: meta.name.replace(/\.pdf$/i, '') + '.txt', filters: [{ name: '纯文本', extensions: ['txt'] }], content: out.trim() });
       if (res && res.ok) toast('已提取文本到 ' + res.filePath.split(/[\\/]/).pop(), 'ok');
     } catch (e) { toast('提取失败：' + e.message, 'err'); }
+  }
+
+  // PDF → Word：主进程用 pdf.js 提取文字重组段落后生成 .docx
+  async function convertToWord() {
+    const btn = $('#pdf-to-word');
+    if (!btn || btn.disabled) return;
+    const old = btn.textContent;
+    btn.disabled = true; btn.textContent = '正在转换…';
+    try {
+      const res = await api.file.pdfToDocx({ filePath: meta.path });
+      if (res && res.canceled) return;
+      if (res && res.ok) {
+        toast(`已转为 Word：${res.filePath.split(/[\\/]/).pop()}`, 'ok', { duration: 6000, link: { text: '打开', onClick: () => api.file.openExternal(res.filePath) } });
+      }
+    } catch (e) {
+      toast('转换失败：' + (e.message || e), 'err', { duration: 6000 });
+    } finally {
+      btn.disabled = false; btn.textContent = old;
+    }
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }

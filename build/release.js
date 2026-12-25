@@ -43,6 +43,24 @@ if (!fs.existsSync(ASSET)) {
   console.error(`未找到更新包：${ASSET}\n请先执行 node build\\pack.js（需要 package.json 版本为 ${VERSION}）`);
   process.exit(1);
 }
+// --skip-pack 时防止误发旧包：源码/package.json 比更新包新就拒绝发布
+if (has('--skip-pack')) {
+  let newest = 0;
+  const scan = (p) => {
+    try {
+      const st = fs.statSync(p);
+      if (st.isDirectory()) { for (const name of fs.readdirSync(p)) scan(path.join(p, name)); }
+      else if (st.isFile() && st.mtimeMs > newest) newest = st.mtimeMs;
+    } catch (e) { /* ignore */ }
+  };
+  scan(path.join(ROOT, 'package.json'));
+  scan(path.join(ROOT, 'src'));
+  scan(path.join(ROOT, 'build', 'pack.js'));
+  if (fs.statSync(ASSET).mtimeMs < newest) {
+    console.error(`--skip-pack 检测到源码比更新包（${path.basename(ASSET)}）新，旧包不含最新改动。\n请去掉 --skip-pack，直接执行：node build\\release.js`);
+    process.exit(1);
+  }
+}
 log(`更新包: ${ASSET} (${(fs.statSync(ASSET).size / 1048576).toFixed(1)} MB)`);
 
 /* ---------- 2. 取令牌 ---------- */
