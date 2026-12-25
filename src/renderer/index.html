@@ -154,7 +154,10 @@
             <textarea id="md-input" spellcheck="false" placeholder="在这里用 Markdown 记录你的想法…"></textarea>
             <div id="rich-input" class="rich-input md-content" contenteditable="true" spellcheck="false" data-placeholder="在这里直接写，所见即所得；可粘贴或拖入图片…" hidden></div>
           </div>
-          <div class="preview-pane" id="md-preview"><div class="md-content" id="md-render"></div></div>
+          <div class="preview-pane" id="md-preview">
+            <aside class="md-toc-side" id="md-toc-side" hidden></aside>
+            <div class="preview-scroll" id="md-preview-scroll"><div class="md-content" id="md-render"></div></div>
+          </div>
         </div>
         <div class="editor-status">
           <span id="stat-words">0 字</span><span id="stat-chars">0 字符</span><span id="stat-lines">0 行</span>

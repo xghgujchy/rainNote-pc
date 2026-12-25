@@ -172,7 +172,129 @@ function unfoldMdAncestors(headings, idx, foldedMap) {
   }
 }
 
+function getTocHost(container) {
+  const pane = container && container.closest ? container.closest('.preview-pane') : null;
+  return pane ? pane.querySelector('.md-toc-side') : null;
+}
+
+function clearTocSide(container) {
+  const host = getTocHost(container);
+  if (!host) return;
+  host.innerHTML = '';
+  host.hidden = true;
+  host.classList.remove('collapsed');
+}
+
+function mdTocFoldMap(container) {
+  if (!container.__tocFolded) container.__tocFolded = {};
+  return container.__tocFolded;
+}
+
+/** 按目录项的层级折叠状态隐藏子项（子项 = 后面层级更深的连续标题） */
+function applyTocTree(listEl) {
+  const items = Array.from(listEl.querySelectorAll('.md-toc-item'));
+  const stack = [];
+  for (const it of items) {
+    const lv = parseInt(it.getAttribute('data-level'), 10) || 1;
+    while (stack.length && stack[stack.length - 1].lv >= lv) stack.pop();
+    let hide = false;
+    for (const s of stack) { if (s.folded) { hide = true; break; } }
+    it.classList.toggle('md-toc-hidden', hide);
+    stack.push({ lv, folded: it.classList.contains('md-toc-folded') });
+  }
+}
+
+/** 在预览左侧渲染目录（大纲）侧栏：可整体收起/展开，目录项本身也可按层级折叠/展开 */
+function buildTocSide(container, host, headings, body) {
+  const foldedMap = mdTocFoldMap(container);
+  const total = headings.length;
+  const levels = [];
+  let base = 6;
+  for (let i = 0; i < total; i++) {
+    const lv = parseInt(headings[i].getAttribute('data-level'), 10) || 1;
+    levels.push(lv);
+    base = Math.min(base, lv);
+  }
+
+  let html = '<button type="button" class="md-toc-rail" title="展开目录" aria-label="展开目录">' +
+    '<span class="md-toc-rail-ico">»</span><span class="md-toc-rail-text">目录</span></button>' +
+    '<nav class="md-toc" aria-label="目录">' +
+    '<div class="md-toc-head">' +
+    '<span class="md-toc-title">目录</span>' +
+    '<span class="md-toc-count">' + total + ' 个标题</span>' +
+    '<button type="button" class="md-toc-collapse" title="收起目录" aria-label="收起目录">«</button>' +
+    '</div><div class="md-toc-list">';
+  for (let i = 0; i < total; i++) {
+    const lv = levels[i];
+    const dep = Math.max(0, Math.min(5, lv - base));
+    const hasChild = i + 1 < total && levels[i + 1] > lv;
+    const key = headings[i].getAttribute('data-fold-key') || (lv + ':');
+    let label = (headings[i].textContent || '').replace(/\s+/g, ' ').trim();
+    if (!label) label = '标题 ' + (i + 1);
+    const folded = !!foldedMap[key];
+    html += '<div class="md-toc-item lv' + dep + (hasChild ? ' has-child' : '') + (folded ? ' md-toc-folded' : '') +
+      '" role="button" tabindex="0" data-idx="' + i + '" data-level="' + lv + '" data-fold-key="' + esc(key) + '"' +
+      ' style="padding-left:' + (8 + dep * 14) + 'px">' +
+      '<span class="md-toc-caret">' + (hasChild ? (folded ? '▸' : '▾') : '') + '</span>' +
+      '<span class="md-toc-label">' + esc(label) + '</span></div>';
+  }
+  html += '</div></nav>';
+  host.innerHTML = html;
+  host.hidden = false;
+  host.classList.toggle('collapsed', !!container.__tocCollapsed);
+
+  const nav = host.querySelector('.md-toc');
+  const listEl = host.querySelector('.md-toc-list');
+  host.querySelector('.md-toc-collapse').addEventListener('click', () => {
+    container.__tocCollapsed = true;
+    host.classList.add('collapsed');
+  });
+  host.querySelector('.md-toc-rail').addEventListener('click', () => {
+    container.__tocCollapsed = false;
+    host.classList.remove('collapsed');
+  });
+
+  applyTocTree(listEl);
+
+  host.querySelectorAll('.md-toc-item').forEach((item) => {
+    const caret = item.querySelector('.md-toc-caret');
+    if (caret && item.classList.contains('has-child')) {
+      caret.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const on = !item.classList.contains('md-toc-folded');
+        item.classList.toggle('md-toc-folded', on);
+        caret.textContent = on ? '▸' : '▾';
+        foldedMap[item.getAttribute('data-fold-key')] = on;
+        applyTocTree(listEl);
+      });
+    }
+    const go = () => {
+      const idx = parseInt(item.getAttribute('data-idx'), 10) || 0;
+      const all = body.querySelectorAll('h1, h2, h3, h4, h5, h6');
+      if (idx >= all.length) return;
+      const docFolded = mdFoldMap(container);
+      unfoldMdAncestors(all, idx, docFolded);
+      const target = all[idx];
+      if (target.classList.contains('md-folded')) setMdFolded(target, false, docFolded);
+      applyMdFold(body);
+      nav.querySelectorAll('.md-toc-item.active').forEach(x => x.classList.remove('active'));
+      item.classList.add('active');
+      target.classList.add('md-flash');
+      setTimeout(() => target.classList.remove('md-flash'), 1200);
+      if (target.scrollIntoView) target.scrollIntoView({ block: 'start' });
+    };
+    item.addEventListener('click', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('.md-toc-caret')) return;
+      go();
+    });
+    item.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); }
+    });
+  });
+}
+
 function enhanceMarkdown(container, opts = {}) {
+  clearTocSide(container);
   let body = container.querySelector('.md-body');
   if (!body) {
     body = document.createElement('div');
@@ -206,51 +328,10 @@ function enhanceMarkdown(container, opts = {}) {
     })(h, key));
   }
 
-  // 2 个及以上标题才生成目录
+  // 2 个及以上标题才生成目录（放到预览左侧的目录侧栏）
   if (opts.toc !== false && headings.length >= 2) {
-    let base = 6;
-    for (let i = 0; i < headings.length; i++) base = Math.min(base, parseInt(headings[i].getAttribute('data-level'), 10));
-    const toc = document.createElement('div');
-    toc.className = 'md-toc';
-    toc.setAttribute('data-open', '1');
-    let html = '<button class="md-toc-head" type="button" aria-expanded="true">' +
-      '<span class="md-toc-ico">▾</span><span class="md-toc-title">目录</span>' +
-      '<span class="md-toc-count">' + headings.length + ' 个标题</span></button>' +
-      '<div class="md-toc-list">';
-    for (let i = 0; i < headings.length; i++) {
-      const lv = parseInt(headings[i].getAttribute('data-level'), 10);
-      let label = (headings[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if (!label) label = '标题 ' + (i + 1);
-      const dep = Math.max(0, Math.min(5, lv - base));
-      html += '<button class="md-toc-item lv' + dep + '" type="button" data-idx="' + i + '">' + esc(label) + '</button>';
-    }
-    html += '</div>';
-    toc.innerHTML = html;
-    body.parentNode.insertBefore(toc, body);
-
-    const headBtn = toc.querySelector('.md-toc-head');
-    headBtn.addEventListener('click', () => {
-      const closing = toc.getAttribute('data-open') !== '0';
-      toc.setAttribute('data-open', closing ? '0' : '1');
-      headBtn.setAttribute('aria-expanded', closing ? 'false' : 'true');
-      const ico = toc.querySelector('.md-toc-ico');
-      if (ico) ico.textContent = closing ? '▸' : '▾';
-    });
-
-    const items = toc.querySelectorAll('.md-toc-item');
-    items.forEach((item, idx) => {
-      item.addEventListener('click', () => {
-        const all = body.querySelectorAll('h1, h2, h3, h4, h5, h6');
-        if (idx >= all.length) return;
-        unfoldMdAncestors(all, idx, foldedMap);
-        const target = all[idx];
-        if (target.classList.contains('md-folded')) setMdFolded(target, false, foldedMap);
-        applyMdFold(body);
-        target.classList.add('md-flash');
-        setTimeout(() => target.classList.remove('md-flash'), 1200);
-        if (target.scrollIntoView) target.scrollIntoView({ block: 'start' });
-      });
-    });
+    const host = opts.tocHost || getTocHost(container);
+    if (host) buildTocSide(container, host, headings, body);
   }
 
   if (foldOn) applyMdFold(body);
@@ -262,6 +343,8 @@ export function renderHtmlTo(container, html) {
   container.innerHTML = sanitize(html || '');
   container.querySelectorAll('a[href]').forEach(a => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); });
   container.__mdFolded = {};
+  container.__tocFolded = {};
+  clearTocSide(container);
 }
 
 /** 富文本 HTML → 纯文本（用于搜索、摘要、字数统计） */

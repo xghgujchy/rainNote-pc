@@ -14,7 +14,7 @@ function fmtOf(note) { return note && note.format === 'html' ? 'html' : 'md'; }
 export function initEditor() {
   inputEl = $('#md-input');
   richEl = $('#rich-input');
-  previewEl = $('#md-preview');
+  previewEl = $('#md-preview-scroll');
   renderEl = $('#md-render');
   bodyEl = $('#editor-body');
   if (binded) return;
@@ -83,7 +83,10 @@ export function openNoteInEditor(note, opts = {}) {
   state.activeNoteId = note.id;
   state.dirty = false;
   state.notePath = note.filePath || null;
-  if (renderEl) renderEl.__mdFolded = {}; // 切换页面时清空旧的折叠状态
+  if (renderEl) {
+    renderEl.__mdFolded = {}; // 切换页面时清空旧的折叠状态
+    renderEl.__tocFolded = {}; // 目录树折叠状态也清空
+  }
   const fmt = fmtOf(note);
   setEditorFormat(fmt);
   if (fmt === 'html') {
