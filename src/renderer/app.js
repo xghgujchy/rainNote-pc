@@ -604,6 +604,9 @@ function renderNotesList(filter) {
       if (e.target.closest('.ra-btn')) return;
       const secId = row.dataset.secToggle;
       const nbId = row.dataset.nbOfSec;
+      // 点分区：先折叠/展开该分区下的页面，再设为当前分区
+      state.collapsedSections[secId] = !state.collapsedSections[secId];
+      state.collapsedNotebooks[nbId] = false;
       state.currentNotebookId = nbId;
       state.currentSectionId = secId;
       persistLastSelection();
@@ -833,7 +836,15 @@ window.__mojiShowWelcome = showWelcome;
 function bindCustomEvents() {
   // 笔记在编辑器中打开 -> 更新侧栏高亮
   on('view:editor', () => { setView('editor'); });
-  on('note:opened', () => { setView('editor'); renderNotesList($('#side-search').value); });
+  on('note:opened', (note) => {
+    // 打开页面时自动展开它所在的笔记本与分区，避免左侧树里看不到当前页
+    if (note && note.notebookId) {
+      state.collapsedNotebooks[note.notebookId] = false;
+      if (note.sectionId) state.collapsedSections[note.sectionId] = false;
+    }
+    setView('editor');
+    renderNotesList($('#side-search').value);
+  });
   on('notes:changed', () => { renderNotesList($('#side-search').value); });
   on('note:saved', () => { renderNotesList($('#side-search').value); });
   // 文件请求编辑（txt/code 等查看器里的「编辑」按钮）

@@ -324,6 +324,43 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shotDir, 'notebook-rich-pc.png'), img.toPNG());
   } catch (e) { console.log('SHOT_FAIL', e.message); }
 
+  // 17. 点击分区 / 笔记本可以折叠、再点展开
+  const fold = await win.webContents.executeJavaScript(`(async function(){
+    var s = document.getElementById('side-search'); if (s) { s.value=''; s.dispatchEvent(new Event('input', { bubbles: true })); }
+    await new Promise(function(r){ setTimeout(r, 250); });
+    function findSec(name) {
+      return Array.from(document.querySelectorAll('.sec-row')).find(function(r){ return r.querySelector('.sec-name').textContent === name; });
+    }
+    var row = findSec('项目A');
+    var g = row.closest('.sec-group');
+    var list = function(x){ return x.querySelector('.notes-list'); };
+    var before = { collapsed: g.classList.contains('collapsed'), display: getComputedStyle(list(g)).display };
+    row.click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var g1 = findSec('项目A').closest('.sec-group');
+    var afterCollapse = { collapsed: g1.classList.contains('collapsed'), display: getComputedStyle(list(g1)).display, current: findSec('项目A').classList.contains('current') };
+    findSec('项目A').click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var g2 = findSec('项目A').closest('.sec-group');
+    var afterExpand = { collapsed: g2.classList.contains('collapsed'), display: getComputedStyle(list(g2)).display };
+    // 折叠整个笔记本（含其下分区与页面）
+    var nbRow = document.querySelector('.nb-row[data-nb-toggle]');
+    nbRow.click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var nbGroup = document.querySelector('.nb-group');
+    var nbCollapsed = { collapsed: nbGroup.classList.contains('collapsed'), body: getComputedStyle(nbGroup.querySelector('.nb-body')).display };
+    document.querySelector('.nb-row[data-nb-toggle]').click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var nbExpanded = { collapsed: document.querySelector('.nb-group').classList.contains('collapsed'), body: getComputedStyle(document.querySelector('.nb-group .nb-body')).display };
+    return { before: before, afterCollapse: afterCollapse, afterExpand: afterExpand, nbCollapsed: nbCollapsed, nbExpanded: nbExpanded };
+  })()`);
+  check('17 点击分区/笔记本可折叠与展开',
+    fold.before.collapsed === false && fold.before.display !== 'none'
+    && fold.afterCollapse.collapsed === true && fold.afterCollapse.display === 'none' && fold.afterCollapse.current === true
+    && fold.afterExpand.collapsed === false && fold.afterExpand.display !== 'none'
+    && fold.nbCollapsed.collapsed === true && fold.nbCollapsed.body === 'none'
+    && fold.nbExpanded.collapsed === false && fold.nbExpanded.body !== 'none', fold);
+
   console.log('LOGS_CONSOLE', JSON.stringify(logs.slice(0, 10)));
   console.log(`\nSUMMARY pass=${pass} fail=${fail}`);
   setTimeout(() => app.exit(fail ? 1 : 0), 200);
